@@ -1,10 +1,11 @@
 //! 原版风格菜单第七项：复用原有八行布局，游戏装备仍保存公会 0。
 use crate::patch::BranchPatch;
 use alloc::vec::Vec;
-use cb_game::{Game, memory, player::ChargeBladePlayer};
+use super::selection;
+use cb_game::{memory, player::ChargeBladePlayer};
 use core::{
     arch::{global_asm, naked_asm},
-    mem, ptr,
+    mem, ptr, sync::atomic::{AtomicU32, Ordering},
 };
 
 const STYLE_ORDER: [u32; 6] = [0, 1, 2, 3, 5, 4];
@@ -16,6 +17,7 @@ const CONFIRM_SITE: u32 = 0x0054924C;
 const COMPARE_SITE: u32 = 0x00549784;
 static mut CONFIRM_CONTINUATION: u32 = 0;
 static mut COMPARE_CONTINUATION: u32 = 0;
+static SET_PREVIEW_LABEL: AtomicU32 = AtomicU32::new(0);
 global_asm!(".hidden {confirm}", ".hidden {compare}",
     confirm = sym CONFIRM_CONTINUATION, compare = sym COMPARE_CONTINUATION);
 
@@ -43,22 +45,16 @@ fn comparison_style(
     }
 }
 
-unsafe fn local_player() -> ChargeBladePlayer {
-    unsafe { Game::new(crate::game_base()).local_player() }
-}
-
 unsafe fn player_style(player: ChargeBladePlayer) -> u8 {
     unsafe { player.equipment().style() }
 }
 
-unsafe fn is_charge_blade() -> bool {
-    unsafe { local_player().equipment().weapon_type() == 14 }
+fn is_charge_blade() -> bool {
+    selection::is_charge_blade(selection::local_record())
 }
 
-unsafe fn selected_for_player() -> bool {
-    let player = unsafe { local_player() };
-    (unsafe { player.equipment().weapon_type() == 14 && player_style(player) == 0 })
-        && super::selection::selected()
+fn selected_for_player() -> bool {
+    selection::shows_four_g(selection::local_record())
 }
 
 unsafe fn text(ui: u32, node: u32, child: u32, value: &[u8]) {
@@ -75,12 +71,12 @@ unsafe fn child_visible(ui: u32, node: u32, child: u32, visible: bool) {
 }
 
 unsafe fn current_highlight(ui: u32) {
-    if unsafe { selected_for_player() } {
+    if selected_for_player() {
         unsafe {
             child_visible(ui, STYLE_NODES[0], 1, false);
             child_visible(ui, STYLE_NODES[6], 1, true);
         }
-    } else if unsafe { is_charge_blade() } {
+    } else if is_charge_blade() {
         unsafe { child_visible(ui, STYLE_NODES[6], 1, false) };
     }
 }
@@ -88,7 +84,7 @@ unsafe fn current_highlight(ui: u32) {
 unsafe extern "C" fn commit_row(row: u32, player: u32, original_style: u32) -> u32 {
     let player = ChargeBladePlayer::from_address(player);
     if unsafe { player.equipment().weapon_type() == 14 } {
-        super::selection::set_selected(row == 6);
+        selection::set_selected(row == 6);
     }
     confirmed_style(row, original_style)
 }
@@ -99,13 +95,13 @@ unsafe extern "C" fn compare_row(row: u32, address: u32, original_style: u32) ->
         row,
         unsafe { player.equipment().weapon_type() },
         unsafe { player_style(player) },
-        super::selection::selected(),
+        selection::selected(),
         original_style,
     )
 }
 
 /// r0=确认行号、r6=玩家、r5=菜单；替代六项表读取并补回 movw r0,#0x13C4。
-/// Rust 保存配置会调用文件函数，因此进入前保存 NZCV / VFP 并保持栈八字节对齐。
+/// 写入原生装备箱标记，随后由原版确认逻辑写风格及保存。
 #[unsafe(naked)]
 unsafe extern "C" fn style_confirm_bridge() {
     naked_asm!(
@@ -172,7 +168,7 @@ unsafe extern "C" fn style_compare_bridge() {
 crate::cb_hook! { 0x00637958,
 fn hook_style_labels(ui: u32) -> u32, |original| {
     let result = unsafe { original(ui) };
-    if unsafe { is_charge_blade() } {
+    if is_charge_blade() {
         unsafe { text(ui, STYLE_NODES[6], 2, FOUR_G_NAME) };
     }
     result
@@ -183,13 +179,14 @@ crate::cb_hook! { 0x00637B28,
 fn hook_style_panel(ui: u32, state: u32) -> u32, |original| {
     let old_state = unsafe { memory::read_u32(ui + 92) };
     let result = unsafe { original(ui, state) };
-    if old_state != state && matches!(state, 1 | 2) && unsafe { is_charge_blade() } {
+    let record = selection::local_record();
+    if old_state != state && matches!(state, 1 | 2) && selection::is_charge_blade(record) {
         // 只在原菜单切换时设置。八行节点和控件已存在，不在每帧重建 UI。
         let cursor = unsafe { memory::read_u32(ui + 80) };
         let initialize: unsafe extern "C" fn(u32, u32, u32, u32) -> u32 =
             unsafe { mem::transmute(crate::game_base() + 0x0054EDEC) };
-        let style = unsafe { player_style(local_player()) };
-        let row = if unsafe { selected_for_player() } { 6 }
+        let style = unsafe { memory::read_u8(record + 0x4D9) };
+        let row = if selected_for_player() { 6 }
             else if style < 6 { STYLE_ORDER[style as usize] }
             else { (unsafe { memory::read_u8(cursor + 13) }) as u32 };
         // GU 游标 +20 为 u16 总条数；保留前一个入口钩子已经扩展的菜单。
@@ -230,7 +227,7 @@ fn hook_style_highlight(ui: u32) -> u32, |original| {
 crate::cb_hook! { 0x00638D34,
 fn hook_style_current_name(ui: u32, player: u32) -> u32, |original| {
     let result = unsafe { original(ui, player) };
-    if unsafe { selected_for_player() } {
+    if selected_for_player() {
         unsafe { text(ui, 0x55, 1, FOUR_G_NAME) };
     }
     result
@@ -239,7 +236,7 @@ fn hook_style_current_name(ui: u32, player: u32) -> u32, |original| {
 
 crate::cb_hook! { 0x006394B8,
 fn hook_style_description(ui: u32, kind: u32, row: u32, page: u32) -> u32, |original| {
-    if kind == 0 && row == 6 && unsafe { is_charge_blade() } {
+    if kind == 0 && row == 6 && is_charge_blade() {
         // 原名称／说明表只有六项；第七项完全在此处理，不进入原表。
         unsafe {
             memory::write_u32(ui + 76, kind);
@@ -259,6 +256,64 @@ fn hook_style_description(ui: u32, kind: u32, row: u32, page: u32) -> u32, |orig
     }
 }
 }
+
+crate::cb_hook! { 0x0062FB78,
+fn hook_status_detail(ui: u32, record: u32, detail: u32, d: u32) -> u32, |original| {
+    let result = unsafe { original(ui, record, detail, d) };
+    if selection::shows_four_g(record) {
+        unsafe { text(ui, 0x5C, 1, FOUR_G_NAME) };
+        let cursor = unsafe { memory::read_u32(ui + 80) };
+        if detail != 0 && cursor != 0 && unsafe { memory::read_u8(cursor + 13) == 0 } {
+            unsafe {
+                text(ui, 0x14, 1, FOUR_G_NAME);
+                text(ui, 0x14, 2, FOUR_G_DESCRIPTION);
+            }
+        }
+    }
+    result
+}}
+
+crate::cb_hook! { 0x00633450,
+fn hook_status_summary(ui: u32, b: u32, c: u32, d: u32) -> u32, |original| {
+    let result = unsafe { original(ui, b, c, d) };
+    let record = unsafe { memory::read_u32(ui + 76) };
+    if selection::shows_four_g(record) {
+        unsafe { text(ui, 0x69, 2, FOUR_G_NAME) };
+    }
+    result
+}}
+
+crate::cb_hook! { 0x0072D3D8,
+fn hook_set_preview(panel: u32, slot: u32, c: u32, d: u32) -> u32, |original| {
+    let result = unsafe { original(panel, slot, c, d) };
+    SET_PREVIEW_LABEL.store(0, Ordering::Relaxed);
+    if selection::set_is_four_g(slot) {
+        let lookup: unsafe extern "C" fn(u32, u32) -> u32 =
+            unsafe { mem::transmute(crate::game_base() + 0x0065CB3C) };
+        let record = panel + 3052;
+        unsafe {
+            SET_PREVIEW_LABEL.store(lookup(panel, 22), Ordering::Relaxed);
+            if memory::read_u32(panel + 840) != 0 && selection::is_charge_blade(record) {
+                let ui = lookup(panel, 21);
+                if ui != 0 && memory::read_u32(ui + 76) == record {
+                    text(ui, 2, 3, FOUR_G_NAME);
+                }
+            }
+        }
+    }
+    result
+}}
+
+crate::cb_hook! { 0x0058A44C,
+fn hook_set_preview_label(ui: u32, b: u32, c: u32, d: u32) -> u32, |original| {
+    let result = unsafe { original(ui, b, c, d) };
+    if ui != 0 && ui == SET_PREVIEW_LABEL.load(Ordering::Relaxed)
+        && unsafe { memory::read_u32(ui + 76) == 0 }
+    {
+        unsafe { text(ui, 0, 3, FOUR_G_NAME) };
+    }
+    result
+}}
 
 pub fn collect(branches: &mut Vec<BranchPatch>) {
     branches.push(BranchPatch {
@@ -288,4 +343,8 @@ pub fn enable(base: u32) {
     forge::install_hook!(base, hook_style_highlight);
     forge::install_hook!(base, hook_style_current_name);
     forge::install_hook!(base, hook_style_description);
+    forge::install_hook!(base, hook_status_detail);
+    forge::install_hook!(base, hook_status_summary);
+    forge::install_hook!(base, hook_set_preview);
+    forge::install_hook!(base, hook_set_preview_label);
 }

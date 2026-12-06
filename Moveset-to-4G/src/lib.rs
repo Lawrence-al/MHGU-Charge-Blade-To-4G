@@ -11,11 +11,14 @@ mod hitdata;
 mod hooks;
 mod instruction_hooks;
 mod moveset;
+#[path = "../../shared/native_options.rs"]
+mod native_options;
 mod overpowered;
 #[path = "../../shared/patch.rs"]
 mod patch;
 mod patches;
 mod recovery;
+mod rise;
 #[path = "../../shared/runtime_hook.rs"]
 mod runtime_hook;
 mod saed;
@@ -31,9 +34,10 @@ pub fn game_base() -> u32 { GAME_BASE.load(Ordering::Relaxed) }
 #[forge::entry]
 fn main() {
     let config = config_file::initialize();
+    ui::initialize(*config);
     let game_base = forge::mem::text_addr();
+    native_options::install(game_base, 1, ui::cb4g_moveset_options_v1);
     GAME_BASE.store(game_base, Ordering::Relaxed);
-    style::initialize(config.style_selected);
     if unsafe { patches::install(game_base, config) } {
         hooks::enable(game_base, config);
     }

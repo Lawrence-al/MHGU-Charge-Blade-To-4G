@@ -1,6 +1,7 @@
 //! 原直接改字的等效实现。main 只通过 Forge 安装 Hook，常量／分支在 NRO 中执行。
-use crate::{config::Config, patch::BranchPatch};
+use crate::{config::Config, patch::BranchPatch, style::{self, Feature}};
 use alloc::vec::Vec;
+use cb_game::{Game, player::ChargeBladePlayer};
 use core::arch::{global_asm, naked_asm};
 
 static mut RED_RETURN: u32 = 0;
@@ -46,29 +47,37 @@ macro_rules! bridge {
     };
 }
 
-// 红盾原来的第二条是 B 011DF8D8；蓝盾第二条是条件 MOV，写同一个档位 2。
-bridge!(
-    red_multiplier_bridge,
-    RED_RETURN,
-    "add r12, r12, #32",
-    ["mov r1, #2"],
-    []
-);
-bridge!(
-    blue_multiplier_bridge,
-    BLUE_RETURN,
-    "add r12, r12, #0",
-    ["mov r1, #2"],
-    []
-);
-// 原 MOV 后是 B 0048864C。由原分支目标继续提交震动，而不是执行 fallthrough。
-bridge!(
-    aed_shake_bridge,
-    SHAKE_RETURN,
-    "add r12, r12, #168",
-    ["mov r1, #20"],
-    []
-);
+fn actor_has(actor: u32, feature: Feature) -> bool {
+    let player = ChargeBladePlayer::from_address(actor);
+    actor != 0
+        && unsafe { player.is_instance(Game::new(crate::game_base())) && style::enabled_for(player, feature) }
+}
+
+extern "C" fn shield_tier(actor: u32, native: u32) -> u32 {
+    if actor_has(actor, Feature::ShieldMultiplier) { 2 } else { native }
+}
+
+extern "C" fn aed_shake(actor: u32, native: u32) -> u32 {
+    if actor_has(actor, Feature::AedCameraShake) { 20 } else { native }
+}
+
+// R5 是人物，或是 004A1B6C 从瓶爆进程取得的人物。先重放原 r1 值，再按归属覆盖。
+macro_rules! style_bridge {
+    ($name:ident, $slot:ident, $advance:literal, [$($original:literal),+], $choose:ident) => {
+        bridge!($name, $slot, $advance, [
+            $($original,)+
+            "push {{r0-r3, r12, lr}}", "mrs r12, cpsr", "push {{r12, lr}}",
+            "vpush {{d0-d15}}", "mov r0, r5", "bl {choose}", "str r0, [sp, #140]",
+            "vpop {{d0-d15}}", "pop {{r12, lr}}", "msr cpsr_f, r12",
+            "pop {{r0-r3, r12, lr}}",
+        ], [], choose = sym $choose);
+    };
+}
+
+// 011DF8B0 对应状态 3，011DF8D0 对应状态 2。
+style_bridge!(blue_multiplier_bridge, BLUE_RETURN, "add r12, r12, #32", ["mov r1, #3"], shield_tier);
+style_bridge!(red_multiplier_bridge, RED_RETURN, "add r12, r12, #0", ["movne r1, #1", "moveq r1, #2"], shield_tier);
+style_bridge!(aed_shake_bridge, SHAKE_RETURN, "add r12, r12, #168", ["mov r1, #15"], aed_shake);
 
 // 原六条指令整组替换为 HDP 调用；跳过旧虚函数查询及条件分支，共推进 24 字节。
 bridge!(ground_hit_bridge, GROUND_HIT_RETURN, "add r12, r12, #16\nsub lr, r12, #4", [
@@ -136,15 +145,15 @@ pub unsafe fn collect(base: u32, config: &Config, branches: &mut Vec<BranchPatch
     if !config.enabled {
         return;
     }
-    if config.moveset.shield_multiplier {
+    if !config.styles.shield_multiplier.is_empty() {
         push(
             branches,
             0x011DF8B0,
             0xE3A01003,
             0xE3A01002,
             0xEA000007,
-            red_multiplier_bridge as *const () as u32,
-            &raw mut RED_RETURN,
+            blue_multiplier_bridge as *const () as u32,
+            &raw mut BLUE_RETURN,
         );
         push(
             branches,
@@ -152,11 +161,11 @@ pub unsafe fn collect(base: u32, config: &Config, branches: &mut Vec<BranchPatch
             0x13A01001,
             0xE3A01002,
             0x03A01002,
-            blue_multiplier_bridge as *const () as u32,
-            &raw mut BLUE_RETURN,
+            red_multiplier_bridge as *const () as u32,
+            &raw mut RED_RETURN,
         );
     }
-    if config.moveset.aed_camera_shake {
+    if config.aed_camera_shake {
         push(
             branches,
             0x0048859C,

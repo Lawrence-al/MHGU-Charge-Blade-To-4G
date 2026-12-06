@@ -1,4 +1,4 @@
-//! 所有盾斧共用新增动作 0xAA/0xAB；按风格开关将 0x44/0x4B 命令导向它们。
+//! 盾斧扩展分发：0xAA/0xAB 是 4G 前置，0xAE–0xBB 是移植动作。
 use crate::patch::BranchPatch;
 use alloc::vec::Vec;
 use cb_game::{memory, player::ChargeBladePlayer};
@@ -41,7 +41,12 @@ fn resource_variant(logical: u32, state: u32) -> u32 {
 /// 对齐 Moveset 黄盾修复后的链号。+6 是前置开始时缓存的有瓶标志。
 /// state0 建输入窗口，state2→3 时只续链，保留原来已经缓存的按键。
 #[inline]
-fn chain_transition(before: u32, after: u32, shield: u32, has_phial: bool) -> Option<(u32, u32)> {
+pub(crate) fn chain_transition(
+    before: u32,
+    after: u32,
+    shield: u32,
+    has_phial: bool,
+) -> Option<(u32, u32)> {
     let resume = match (before, after) {
         (0, 2) => 0,
         (2, 3) => 1,
@@ -95,9 +100,20 @@ unsafe extern "C" fn dispatch_bridge() {
         "5:",
         "mov r0, r4",
         "bl {dispatch}",
+        "b 12f",
+        "10:",
+        "mov r1, r0",
+        "mov r0, r4",
+        "bl {rise_dispatch}",
+        "12:",
         "add sp, sp, #8",
         "pop {{r4, pc}}",
         "3:",
+        "cmp r0, #{rise_start}",
+        "blo 11f",
+        "cmp r0, #{rise_end}",
+        "bls 10b",
+        "11:",
         "cmp r0, #0xA9",
         "bhi 4f",
         "push {{r12, lr}}",
@@ -125,6 +141,9 @@ unsafe extern "C" fn dispatch_bridge() {
         prelude_variant = const PRELUDE_VARIANT,
         charge_variant = const PRELUDE_AFTER_CHARGE_VARIANT,
         dispatch = sym dispatch_new_action,
+        rise_dispatch = sym crate::rise::dispatch,
+        rise_start = const crate::rise::AIR_AED,
+        rise_end = const crate::rise::LAST_ACTION,
         continuation = sym DISPATCH_CONTINUATION,
         default = sym DISPATCH_DEFAULT,
     );
@@ -138,19 +157,17 @@ unsafe fn redirect_command(actor: u32, command: u32) {
         return;
     }
     let id = unsafe { memory::read_u16(command + 2) };
+    let player = ChargeBladePlayer::from_address(actor);
     let replacement = match id {
-        0x44 => AED_PRELUDE,
-        0x4B => AED_PRELUDE_AFTER_CHARGE,
+        0x44 if unsafe { super::enabled_for(player, super::Feature::YellowShieldAed) } => {
+            AED_PRELUDE
+        }
+        0x4B if unsafe { super::enabled_for(player, super::Feature::YellowShieldAed) } => {
+            AED_PRELUDE_AFTER_CHARGE
+        }
         _ => return,
     };
-    if unsafe {
-        super::enabled_for(
-            ChargeBladePlayer::from_address(actor),
-            super::Feature::YellowShieldAed,
-        )
-    } {
-        unsafe { ptr::write_unaligned((command + 2) as *mut u16, replacement) };
-    }
+    unsafe { ptr::write_unaligned((command + 2) as *mut u16, replacement) };
 }
 
 // 唯一调用者是 Hit_func；位于读出记录与帧窗后、提交目标动作前。
@@ -182,5 +199,8 @@ pub fn collect(branches: &mut Vec<BranchPatch>) {
 }
 
 pub fn enable(base: u32) {
-    forge::install_hook!(base, hook_command_input);
+    let config = crate::config_file::get();
+    if config.enabled {
+        forge::install_hook!(base, hook_command_input);
+    }
 }

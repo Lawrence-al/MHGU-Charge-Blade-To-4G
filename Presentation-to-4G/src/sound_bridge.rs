@@ -1,7 +1,8 @@
 //! 盾斧瓶爆的公共血声提交桥，包含盾突、一二解、大解和超解。
 use core::arch::{global_asm, naked_asm};
 use core::ptr;
-use crate::patch::{self, BranchPatch};
+use alloc::vec::Vec;
+use crate::patch::BranchPatch;
 
 static mut BLOOD_CONTINUATION: u32 = 0;
 global_asm!(".hidden {slot}", slot = sym BLOOD_CONTINUATION);
@@ -44,7 +45,7 @@ unsafe extern "C" fn blood_bridge() {
     );
 }
 
-pub fn install(base: u32) {
+pub fn collect(branches: &mut Vec<BranchPatch>) {
     let branch = BranchPatch {
         offset: 0x001808CC,
         original: 0xE79F0000, // LDR r0,[pc,r0]；覆盖区内无其它分支落点
@@ -54,5 +55,5 @@ pub fn install(base: u32) {
         continuation: ptr::addr_of_mut!(BLOOD_CONTINUATION),
         call_original: false,
     };
-    unsafe { patch::install("cb4g-aed-blood", base, &[], &[branch]) };
+    branches.push(branch);
 }

@@ -2,7 +2,7 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
-use core::cell::UnsafeCell;
+use core::{cell::UnsafeCell, sync::atomic::{AtomicBool, Ordering}};
 use forge::os::sync::{LazyLock, Mutex, ScopedLock};
 use cb_game::{
     effect::{EffectCreateParams, EffectNode, PelHandle, WeaponEffectShell},
@@ -13,7 +13,7 @@ use cb_game::{
 use crate::{config_file, gaxe, state::STATE};
 
 #[path = "phial_bridges.rs"]
-mod bridges;
+pub(crate) mod bridges;
 
 struct ActionVisuals {
     player: ChargeBladePlayer,
@@ -35,6 +35,12 @@ static VISUALS: LazyLock<Visuals> = LazyLock::new(|| Visuals {
     mutex: Mutex::new(),
     entries: UnsafeCell::new(Vec::new()),
 });
+static HAS_GROUND_NODES: AtomicBool = AtomicBool::new(false);
+
+// 只在ground记录变化时、持有VISUALS锁期间更新，析构负路径无需获取锁。
+fn refresh_ground_nodes(entries: &[ActionVisuals]) {
+    HAS_GROUND_NODES.store(entries.iter().any(|entry| entry.ground.is_some()), Ordering::Release);
+}
 
 impl ActionVisuals {
     unsafe fn new(player: ChargeBladePlayer) -> Self {
@@ -55,6 +61,8 @@ fn with_visuals<T>(f: impl FnOnce(&mut Vec<ActionVisuals>) -> T) -> T {
 
 /// 在原动作更新后登记：state0此时已经建立新动画；原音效/闪电的更新顺序不动。
 pub unsafe fn on_action_frame(player: ChargeBladePlayer, variant: u32, before: u32) {
+    let config = &config_file::get().four_g;
+    if !config.aed_explosion && !config.saed_explosion { return; }
     let pending = with_visuals(|entries| {
         if before == 0 {
             let mut fresh = unsafe { ActionVisuals::new(player) };
@@ -62,6 +70,7 @@ pub unsafe fn on_action_frame(player: ChargeBladePlayer, variant: u32, before: u
             if let Some(entry) = entries.iter_mut().find(|entry| entry.player == player) {
                 *entry = fresh;
             } else { entries.push(fresh); }
+            refresh_ground_nodes(entries);
         }
         entries.iter().any(|entry| unsafe { entry.matches(player) } && entry.saed_pending)
     });
@@ -118,6 +127,7 @@ pub unsafe fn on_sequence_created(player: ChargeBladePlayer, handle: u32, kind: 
         with_visuals(|entries| {
             if let Some(entry) = entries.iter_mut().find(|entry| unsafe { entry.matches(player) }) {
                 entry.ground = Some(node);
+                HAS_GROUND_NODES.store(true, Ordering::Release);
             }
         });
     }
@@ -128,10 +138,12 @@ unsafe fn on_aed_contact(shell: WeaponEffectShell, kind: u8, params: &EffectCrea
     if !config_file::get().four_g.aed_explosion || !matches!(kind, 2 | 3) { return; }
     let player = unsafe { shell.owner() };
     let ground = with_visuals(|entries| {
-        if let Some(entry) = entries.iter_mut().find(|entry| unsafe { entry.matches(player) }) {
+        let ground = if let Some(entry) = entries.iter_mut().find(|entry| unsafe { entry.matches(player) }) {
             entry.hit = true;
             entry.ground.take()
-        } else { None }
+        } else { None };
+        if ground.is_some() { refresh_ground_nodes(entries); }
+        ground
     });
     if let Some(node) = ground { unsafe { node.stop_immediately(STATE.game()) }; }
     // 命中位置继续使用原shell/部位参数，方向取攻击者，避免继承shell固定的局部角。
@@ -142,10 +154,12 @@ unsafe fn on_aed_contact(shell: WeaponEffectShell, kind: u8, params: &EffectCrea
 }
 
 pub fn forget_node(node: u32) {
+    if !HAS_GROUND_NODES.load(Ordering::Acquire) { return; }
     with_visuals(|entries| {
-        for entry in entries {
+        for entry in entries.iter_mut() {
             if entry.ground.map(EffectNode::address) == Some(node) { entry.ground = None; }
         }
+        refresh_ground_nodes(entries);
     });
 }
 
@@ -284,8 +298,6 @@ unsafe fn companion(shell: WeaponEffectShell, definition: *const u32, node: Effe
     unsafe { node.play_companion(STATE.game(), shell.sound_table(group), old_id) };
 }
 
-pub fn enable(base: u32) {
-    let config = &config_file::get().four_g;
+pub fn initialize() {
     LazyLock::force(&VISUALS);
-    bridges::install(base, config.phial_attachment || config.aed_explosion, config.ed_blast || config.aed_blast, config.aed_blast);
 }

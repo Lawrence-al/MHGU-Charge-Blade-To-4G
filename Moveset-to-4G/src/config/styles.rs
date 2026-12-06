@@ -80,16 +80,41 @@ pub struct StylesConfig {
     pub guard_recoil_yellow: StyleSet,
     pub aed_followups: StyleSet,
     pub aed_recovery: StyleSet,
+    pub j_guard_aed: StyleSet,
+    pub shield_multiplier: StyleSet,
+    pub hitdata: StyleSet,
+    pub counter_morph_sword: StyleSet,
 }
 
 impl StylesConfig {
     pub const DEFAULT: Self = Self {
-        yellow_shield_aed: StyleSet((1 << 3) | (1 << 6)), // 武士道和4G
+        yellow_shield_aed: StyleSet::FOUR_G,
         gp_recoil: StyleSet::FOUR_G,
         guard_performance: StyleSet::FOUR_G,
         shield_thrust_yellow: StyleSet::NONE,
         guard_recoil_yellow: StyleSet::NONE,
         aed_followups: StyleSet::NONE,
         aed_recovery: StyleSet::NONE,
+        j_guard_aed: StyleSet::NONE,
+        shield_multiplier: StyleSet::FOUR_G,
+        hitdata: StyleSet::FOUR_G,
+        counter_morph_sword: StyleSet::NONE,
     };
+
+    pub fn feature(&mut self, name: &str) -> Option<&mut StyleSet> {
+        Some(match name {
+            "yellow_shield_aed" => &mut self.yellow_shield_aed,
+            "gp_recoil" => &mut self.gp_recoil,
+            "guard_performance" => &mut self.guard_performance,
+            "shield_thrust_yellow" => &mut self.shield_thrust_yellow,
+            "guard_recoil_yellow" => &mut self.guard_recoil_yellow,
+            "aed_followups" => &mut self.aed_followups,
+            "aed_recovery" => &mut self.aed_recovery,
+            "j_guard_aed" => &mut self.j_guard_aed,
+            "shield_multiplier" => &mut self.shield_multiplier,
+            "hitdata" => &mut self.hitdata,
+            "counter_morph_sword" => &mut self.counter_morph_sword,
+            _ => return None,
+        })
+    }
 }

@@ -42,12 +42,18 @@ unsafe extern "C" fn original_guard_power(address: u32, power: *mut u32) {
 /// 动画编号来自原版共享 GP 函数的五个调用者及四处内联 GP 窗口。
 /// 不读取 +0x3340 的 0x20：GP 后退补丁会故意去掉该特殊反应位。
 unsafe fn guard_point(player: ChargeBladePlayer) -> bool {
+    // Special Morph's replacement uses its own window, which is also checked
+    // by the guard eligibility hook before the normal impact calculation.
+    if crate::rise::counter_morph_guard_open(player.address()) {
+        return true;
+    }
     unsafe {
         player.gp_stage() == 1
             && player.guard_flags() & 0x10 != 0
-            && matches!(player.animation_id(),
+            && (matches!(player.animation_id(),
                 5014..=5016 | 5105..=5107 | 5109 | 5112..=5113 |
                 5131 | 5146 | 7051 | 7151)
+                || crate::rise::native_guard_motion(player.address(), player.animation_id()))
     }
 }
 

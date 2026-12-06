@@ -1,4 +1,4 @@
-// 一次 HDP 加载：可选内嵌 asset/原版 0x4F，始终扩容并写入公共 0x50。
+// 共享 HDP 只追加超解公共 0x50；0x00..0x4F 在每个玩家查表时按风格选。
 #[path = "../../../shared/hitdata_path.rs"]
 mod cb_path;
 pub mod records;
@@ -8,14 +8,6 @@ pub use cb_path::is_cb_path;
 /// 只接受盾斧 HDP 的原版／已扩容条数；不读取其它武器的数据。
 pub fn accepts(path: &[u8], count: u32, config: &Config) -> bool {
     config.needs_hitdata() && is_cb_path(path) && matches!(count, 0x50 | 0x51)
-}
-
-/// Hitdata 开关控制前80条的覆盖；公共0x50与战斗功能开关、风格无关。
-pub fn apply(bytes: &mut [u8], config: &Config) {
-    if config.enabled && config.hitdata {
-        records::apply_original(bytes);
-    }
-    records::apply_extra(bytes);
 }
 
 #[cfg(target_arch = "arm")]
@@ -51,5 +43,5 @@ pub unsafe fn after_load(resource: u32, config: &Config) {
             allocator.free(old_data);
         }
     }
-    apply(unsafe { resource.bytes_mut() }, config);
+    records::apply_extra(unsafe { resource.bytes_mut() });
 }

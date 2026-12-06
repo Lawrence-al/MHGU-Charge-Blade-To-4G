@@ -41,8 +41,7 @@ fn sound_assets() -> Option<Resource> {
 /// 盾斧任务初始化已建立原生资源管理器和武器shell，在此预载，不播放任何事件。
 pub fn preload() {
     let config = config_file::get();
-    if config.effects && config.shield_thrust_4g { let _ = gaxe::pel(); }
-    if config.sounds { let _ = sound_assets(); }
+    if config.shield_thrust && config.sounds { let _ = sound_assets(); }
 }
 
 /// 原盾突初始化完成后调用一次；红盾/蓝盾空挥也执行，声音和视觉分别服从原有总开关。

@@ -10,9 +10,14 @@
 // 两张表分开是因为两个动作的 actionState（`*(u8*)(player+5)`）和 variant 编号空间重叠，
 // 混在一张表里会互相误命中。瓶爆子动作除 0x4C 外，还要求"有瓶"（`*(u8*)(player+6) != 0`）。
 
-use ::core::sync::atomic::{AtomicU32, Ordering};
+extern crate alloc;
+use alloc::vec::Vec;
+use core::{cell::UnsafeCell, sync::atomic::{AtomicBool, Ordering}};
+#[cfg(feature = "debug-logs")]
+use core::sync::atomic::AtomicU32;
+use forge::os::sync::{LazyLock, Mutex, ScopedLock};
 
-use crate::{config::{Config, TaskSettings}, config_file, effect, sound, state::STATE};
+use crate::{config::{Config, TaskSettings}, config_file, effect, sound};
 use cb_game::{
     player::ChargeBladePlayer,
     sound::{MssEvent, SoundSequence},
@@ -23,26 +28,40 @@ use cb_game::{
 // ============================================================================
 
 use crate::tasks::{ACTION_TASKS, ActionTask, BLOCK_RULES, BURST_ACTION_TASKS, TaskAction};
+#[path = "action_runner.rs"]
+mod runner;
+use runner::RunnerState;
 
 // ============================================================================
 // 运行状态
 // ============================================================================
 
-/// 一张任务表的执行状态；两组动作各持有一份，继续使用原子字段。
+struct PlayerState {
+    player: ChargeBladePlayer,
+    runner: RunnerState,
+}
+
+/// 任务表共享，每个玩家分别保存阶段与已执行标记。
 struct ActionRunner {
     tasks: &'static [ActionTask],
     require_phial: bool,
-    fired_mask: AtomicU32,
-    previous_state: AtomicU32,
+    enabled: AtomicBool,
+    mutex: Mutex,
+    players: UnsafeCell<Vec<PlayerState>>,
 }
 
+// 玩家记录只在同一把锁中访问，游戏事件在解锁后执行。
+unsafe impl Send for ActionRunner {}
+unsafe impl Sync for ActionRunner {}
+
 impl ActionRunner {
-    const fn new(tasks: &'static [ActionTask], require_phial: bool) -> Self {
+    fn new(tasks: &'static [ActionTask], require_phial: bool) -> Self {
         Self {
             tasks,
             require_phial,
-            fired_mask: AtomicU32::new(0),
-            previous_state: AtomicU32::new(0xFFFF_FFFF),
+            enabled: AtomicBool::new(true),
+            mutex: Mutex::new(),
+            players: UnsafeCell::new(Vec::new()),
         }
     }
 
@@ -53,68 +72,50 @@ impl ActionRunner {
     /// 说明：判定用的是"当前动作帧 >= 任务帧 + 本次动作未执行过"，所以即使某一帧被漏掉
     /// （掉帧）也能补上。
     unsafe fn run(&self, player: ChargeBladePlayer, variant: u32, action_state: u32, config: &Config, settings: &[TaskSettings]) {
-        // actionState 回到 0 表示新一次动作开始 → 清空"已执行"标记
-        let prev = self.previous_state.swap(action_state, Ordering::Relaxed);
-        if action_state == 0 && prev != 0 {
-            self.fired_mask.store(0, Ordering::Relaxed);
-        }
-
-        // 记下玩家对象，play_se* 需要用它推 SE 归属对象
-        STATE.set_player(player);
-
-        if variant >= 32 {
+        if !self.enabled.load(Ordering::Relaxed) {
             return;
         }
-
-        let missing_phial = self.require_phial && !unsafe { player.has_phial() };
-
-        let variant_bit = 1u32 << variant;
-        let current_frame = unsafe { player.motion_frame() };
-        let fired = self.fired_mask.load(Ordering::Relaxed);
-
-        for (index, task) in self.tasks.iter().enumerate() {
-            let setting = &settings[index];
-            if !setting.enabled || match &task.action {
-                TaskAction::PlaySe { .. } => !config.sounds,
-                TaskAction::CreateShieldEffect { .. } => !config.effects,
-            } { continue; }
-            if task.action_state != action_state || task.variant_mask & variant_bit == 0 {
-                continue;
-            }
-
-            // 0x4C 无瓶时也要播放；其它瓶爆任务仍要求有瓶。
-            if missing_phial
-                && !matches!(
-                    &task.action,
-                    TaskAction::PlaySe {
-                        request_id: 0x4C,
-                        ..
-                    }
-                )
-            {
-                continue;
-            }
-
-            let task_bit = 1u32 << index;
-            if fired & task_bit != 0 {
-                continue;
-            }
-
-            // trigger_frame == 0.0 表示"进入这个阶段就执行"，不做帧比较
-            if setting.frame > 0.0 && current_frame < setting.frame {
-                continue;
-            }
-
-            self.fired_mask.fetch_or(task_bit, Ordering::Relaxed);
+        let candidates = if variant < 32 {
+            let missing_phial = self.require_phial && !unsafe { player.has_phial() };
+            let current_frame = unsafe { player.motion_frame() };
+            runner::candidates(self.tasks, settings, config, variant,
+                action_state, current_frame, missing_phial)
+        } else {
+            // 未知variant仍推进本玩家阶段，沿用原执行器的重置行为。
+            0
+        };
+        let mut pending = {
+            let _lock = ScopedLock::new(&self.mutex);
+            let players = unsafe { &mut *self.players.get() };
+            let index = players.iter().position(|state| state.player == player)
+                .unwrap_or_else(|| {
+                    players.push(PlayerState { player, runner: RunnerState::new() });
+                    players.len() - 1
+                });
+            players[index].runner.advance(action_state, candidates)
+        };
+        // 先原子地认领本次全部任务，再调用可能重入的游戏接口。
+        while pending != 0 {
+            let index = pending.trailing_zeros() as usize;
+            pending &= !(1 << index);
+            #[cfg(feature = "debug-logs")]
             TASK_RUN_COUNT.fetch_add(1, Ordering::Relaxed);
-            unsafe { execute_task(player, &task.action, setting.duration_frames) };
+            unsafe { execute_task(player, &self.tasks[index].action, settings[index].duration_frames) };
         }
     }
 }
 
-static PHIAL_RUNNER: ActionRunner = ActionRunner::new(ACTION_TASKS, false);
-static BURST_RUNNER: ActionRunner = ActionRunner::new(BURST_ACTION_TASKS, true);
+static PHIAL_RUNNER: LazyLock<ActionRunner> = LazyLock::new(|| ActionRunner::new(ACTION_TASKS, false));
+static BURST_RUNNER: LazyLock<ActionRunner> = LazyLock::new(|| ActionRunner::new(BURST_ACTION_TASKS, true));
+#[cfg(feature = "debug-logs")]
 static TASK_RUN_COUNT: AtomicU32 = AtomicU32::new(0);
+
+const _: () = assert!(ACTION_TASKS.len() <= 32 && BURST_ACTION_TASKS.len() <= 32);
+
+pub fn initialize(config: &Config) {
+    PHIAL_RUNNER.enabled.store(config.needs_action_tasks(), Ordering::Relaxed);
+    BURST_RUNNER.enabled.store(config.needs_burst_tasks(), Ordering::Relaxed);
+}
 
 /// 由 sub_611DABC8 的钩子每帧调用（大姐/超解本体 → [`ACTION_TASKS`]）
 ///
@@ -154,7 +155,8 @@ unsafe fn execute_task(
             bank,
             attach_index,
         } => {
-            unsafe { sound::play_se_ex(*request_id, *bank, *attach_index, 0) };
+            let owner = unsafe { player.sound_sequence().owner() };
+            unsafe { sound::play_se_for(owner, *request_id, *bank, *attach_index, 0) };
         }
         TaskAction::CreateShieldEffect {
             effect_id,

@@ -38,6 +38,10 @@ impl Game {
     pub unsafe fn local_player(self) -> player::ChargeBladePlayer {
         let get: unsafe extern "C" fn(u32) -> u32 = unsafe { self.function(0x00276278) };
         let manager = unsafe { memory::read_u32(self.address(0x01885B58)) };
+        let session = unsafe { memory::read_u32(self.address(0x0188CA48)) };
+        if manager == 0 || session == 0 || unsafe { memory::read_u32(session + 0x30) >= 4 } {
+            return player::ChargeBladePlayer::from_address(0);
+        }
         player::ChargeBladePlayer::from_address(unsafe { get(manager) })
     }
 }

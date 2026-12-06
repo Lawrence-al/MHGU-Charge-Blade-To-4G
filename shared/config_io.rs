@@ -1,4 +1,4 @@
-//! 两个盾斧插件按运行环境选择存档或plugins配置读写。
+//! 盾斧插件共同使用当前用户的存档 INI。
 #[path = "config_storage.rs"]
 mod storage;
 #[allow(unused_imports)]

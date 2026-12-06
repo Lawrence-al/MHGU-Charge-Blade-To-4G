@@ -107,8 +107,7 @@ unsafe extern "C" fn rewrite_yellow_route(actor: u32, command: u32, index: u32) 
     let target = match chain {
         0x81A
             if index == 3
-                && config.moveset.j_guard_aed
-                && unsafe { player.equipment().style() } == 3 =>
+                && unsafe { style::enabled_for(player, Feature::JGuardAed) } =>
         {
             0x44
         }
@@ -198,10 +197,10 @@ pub unsafe fn collect(
     words: &mut Vec<WordPatch>,
     branches: &mut Vec<BranchPatch>,
 ) {
-    if config.moveset.shield_multiplier {
+    if !config.styles.shield_multiplier.is_empty() {
         words.extend_from_slice(SHIELD_MULTIPLIER_PATCHES);
     }
-    if config.moveset.aed_camera_shake {
+    if config.aed_camera_shake {
         words.push(AED_SHAKE_PATCH);
     }
     if !config.styles.gp_recoil.is_empty() {
@@ -215,7 +214,7 @@ pub unsafe fn collect(
             call_original: false,
         });
     }
-    if config.moveset.j_guard_aed
+    if !config.styles.j_guard_aed.is_empty()
         || !config.styles.shield_thrust_yellow.is_empty()
         || !config.styles.guard_recoil_yellow.is_empty()
     {

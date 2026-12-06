@@ -15,9 +15,8 @@
 ## 安装与使用
 
 1. 安装配套 Forge 前置。
-2. 将需要的 NRO 放入 MHGU Mod 的 `romfs/nativeNX/plugins/`。
-3. 重编译版本还需把对应的[默认INI](conf/)放在NRO旁，启动时会将已有INI加入资源索引。
-4. 完全退出并重启游戏，在 Forge 菜单中修改配置。
+2. 将盾斧 NRO 放入 MHGU Mod 的 `romfs/nativeNX/plugins/`。
+3. 完全退出并重启游戏。按 `+` 翻到最后一页，选择「盾斧表现力变4G」或「盾斧派生变4G」。首次运行时会在用户存档生成 INI。
 
 ```text
 romfs/nativeNX/plugins/cb_presentation_to_4g.nro
@@ -30,27 +29,40 @@ romfs/nativeNX/plugins/cb_moveset_to_4g.nro
 
 覆盖同名 NRO 后重启即可更新，已有配置保留。移出对应 NRO 并重启即可停用该插件。
 
+## 崛起动作
+
+装备盾斧并启用「追加崛起狩技」后，可在道具箱装备变形前进、完全充能反击、击斧跳跃、空中冲刺和随机应变之架势。反击特化斧变剑默认关闭。启用时在 `main+0x011D7F70` 接管原版入口，执行反击特化动画、GP、攻击和派生。新增动画、狩技记录和名称都在 `cb_moveset_to_4g.nro` 内。
+
+新狩技名称和说明使用简体中文，五招所需能量均与绝对回避一致，普通计量为 250。剑、盾的独立动画及逐帧握持数据也内嵌在 NRO 中。
+
+击斧跳跃和空中冲刺在起手时锁定朝向，只有接招时可按摇杆选方向。`X` 接 GU 空中斧下劈 `0x17`，防御键接空中斧变剑 `0x31`（空战为 `0x5A`）。击斧跳跃 `A` 接空中大解 `0x51`，红盾 `X+A` 接空中超解 `0x52`。空中冲刺 `A` 接瓶爆。
+
+变形前进、完全充能反击、随机应变的七种新后继使用独立 ID `0xB5–0xBB`，复用 GU 原生一解、二解、变形与解放前置函数。[现行后继映射](<D:/Work/obisidian-note/逆向/MHGU/docs/modules/moveset.md>)
+
+人物、剑、盾的新增 LMT 在游戏加载盾斧动画库完成后一次注册到空槽；动作播放时只查槽号。`0xB5–0xBB` 使用新增 variant 读取独立动画记录，保留 GU 原记录的命中与派生数据。
+
+[完整 Moveset 审计](<D:/Work/obisidian-note/逆向/MHGU/docs/2026-12-05_审查-Moveset完整动作与Hook-report.md>)列出了全部 LMT、18个新动作号、69个可能 Hook 的条件与修改，以及现存实现缺口。
+
 ## 修改配置
 
-打开 **Forge → Plugin UI → CB Presentation to 4G / CB Moveset to 4G**。修改后点击 **Save INI**，重启游戏应用。
+从 `+` 菜单最后一页按 `A` 打开「盾斧表现力变4G」或「盾斧派生变4G」。表现力有四页，派生有三页。上下选择配置项，左右翻页。按 `A` 编辑当前项，左右选值，再按 `A` 保存，或按 `B` 取消。左下角显示当前配置项或候选值的中英说明。
 
-- **Discard edits**：恢复上次保存值。
-- **Defaults**：恢复默认草稿，仍需点击 Save INI。
-- 黄盾变正常AED默认启用武士道3和4G6，GP后退/防性默认仅6；均只由风格列表判断，`none`全关。
-- 盾突后接黄盾、防御后接黄盾、大解额外派生的默认列表均为none；J防接黄盾默认开启。超解及数值调整使用各自全局开关。
-- 设置按Moveset、SAED、数值排列。已有列表保留；要应用新默认，点击Defaults后Save INI并重启。
+两套配置由各自的盾斧 NRO 提供。若同时安装 Native Mod Menu，其页面排在盾斧入口之前。
 
-两个INI分别为 `cb_presentation_to_4g.ini` 和 `cb_moveset_to_4g.ini`。Switch和Ryujinx自动使用当前MHGU用户存档根目录，gu-native、MHGURecomp及Enhanced自动使用 `romfs/nativeNX/plugins/`。菜单显示当前位置，Save INI写回同一文件。原版风格菜单选择即时应用并保存，功能设置保存后重启。重编译默认INI需随NRO安装，部署时保留已有配置。
+- 派生、HDP、盾补正、收斧时长和反击特化按风格设置。追加崛起狩技、大姐瓶爆震屏、超解变 4G 及其资源档位由全风格共用。
+- 按风格设置的改动默认仅在 4G 启用。J 防加大解前置及反击特化斧变剑默认关闭。
+
+按 `A` 确认后写入当前用户存档，重启游戏后生效。使用现有的 `savedata:/cb_presentation_to_4g.ini` 和 `savedata:/cb_moveset_to_4g.ini`。旧的 `[plugin] enabled` 仍可在 INI 中手工设置。
 
 | 配置区域 | 可以调整的内容 |
 | --- | --- |
-| Presentation | 音效、盾牌特效，各动作时机、持续时间，以及独立的 4G 大解命中／超解砸地特效 |
-| Moveset | 按风格的黄盾变正常AED、GP后退、防性、盾突/防御后黄盾派生、大解额外派生，以及独立J防接黄盾 |
+| Presentation | 音效、盾牌特效及独立的 4G 大解命中／超解砸地特效。分别选择音效或特效任务，再调开关和帧数 |
+| Moveset | 用「编辑风格」选择要配置的风格，独立修改派生、命中数据、数值、动画和收斧时长 |
 | SAED | 超解改动总开关、瓶爆特效档位；时序与轨迹随总开关启停 |
-| Values / Hitdata | 收斧时长、盾补正、固定震动、调整后的攻击数据开关，排在最下方 |
-| Styles | 七项列表仅0..7，默认黄盾变AED为3,6，GP后退/防性为6，其他四项none |
 
-默认配置模板放在 `conf/`：[Presentation](conf/cb_presentation_to_4g.ini)、[Moveset](conf/cb_moveset_to_4g.ini)。4G选择保存在Moveset的 `[style] selected`，不写入装备套装；在原版菜单选择公会可以取消。旧Style源码仅保留作历史参考，不再构建或安装。
+默认配置模板放在 `conf/`。[Presentation](conf/cb_presentation_to_4g.ini) · [Moveset](conf/cb_moveset_to_4g.ini)
+
+装备箱选择 4G 后随原版存档保存。登记装备套装时会记录当前风格，应用套装会随装备恢复。旧 INI 中的 `[style] selected` 没有角色或套装对应关系，升级后在装备箱重新选一次 4G，再登记需要的套装。
 
 ## 编译
 
@@ -93,4 +105,4 @@ dist/
 bash "deploy.sh" "/path/to/mod/romfs/nativeNX/plugins"
 ```
 
-脚本复制两个NRO，并在plugins目录缺少INI时复制默认配置。
+脚本复制两个 NRO。默认 INI 由插件在用户存档生成。

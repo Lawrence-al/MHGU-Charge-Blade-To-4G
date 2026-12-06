@@ -1,29 +1,19 @@
 // hooks.rs
 // SDK 钩子管理 - 与游戏函数的对接（只做转发，逻辑放在各自模块里）
 
-// use forge::log::prelude::error;
-
-use crate::{action, action_bridges, effect, phial, preview, resource, shield_thrust};
+use crate::{action, action_bridges, effect, phial, resource, shield_thrust};
 use cb_game::{effect::EffectNode, player::ChargeBladePlayer, sound::SoundSequence};
 
 // ============================================================================
 // 当前启用的钩子
 // ============================================================================
 
-// 盾斧进任务的shell/武器资源初始化完成后，按配置预载4G盾突PEL和声音ARC。
+// 盾斧进任务的shell/武器资源初始化完成后，预载启用的4G视觉及盾突声音。
 crate::cb_hook! { 0x011D415C,
 fn hook_cb_quest_init(player_actor: u32) -> u32, |original| {
     let result = unsafe { original(player_actor) };
+    crate::gaxe::preload();
     shield_thrust::preload();
-    result
-}
-}
-
-// 盾斧通用Move：站立时也处理预览请求，菜单渲染线程不调用游戏创建器。
-crate::cb_hook! { 0x011D3F04,
-fn hook_cb_player_move(player_actor: u32) -> u32, |original| {
-    let result = unsafe { original(player_actor) };
-    unsafe { preview::on_player_frame(ChargeBladePlayer::from_address(player_actor)) };
     result
 }
 }
@@ -51,8 +41,7 @@ fn hook_pts_resource_load(pel_tied_se: u32, stream: u32) -> u32, |original| {
 
 // SeCommand_Dispatch 钩子（main+0x004D74F8）
 //
-// 每个 mss 事件都会进这里；记录 SE 归属对象，供 `play_se*` 使用。
-// 以后要"删掉游戏自己那一声"，也是在这里命中目标事件时不调用 `original!`。
+// 每个MSS事件都会经过这里，命中盾斧拦截规则时跳过该次原事件。
 crate::cb_hook! { 0x004D74F8,
 fn hook_se_command_dispatch(
     sequence_slot: u32,
@@ -129,7 +118,13 @@ crate::cb_hook! { 0x011DA204,
 fn hook_cb_burst_action(player_actor: u32, variant: u32) -> u32, |original| {
     let player = ChargeBladePlayer::from_address(player_actor);
     let action_state = unsafe { player.action_state() };
-    unsafe { action::on_burst_action_frame(player, variant, action_state) };
+    // 变形前进与完充的大解前置沿用 AA、AB 的盾牌特效和音效任务。
+    let task_variant = match (unsafe { player.action_id() }, variant) {
+        (0xB6, 0x10) => 2,
+        (0xB8, 0x11) => 4,
+        _ => variant,
+    };
+    unsafe { action::on_burst_action_frame(player, task_variant, action_state) };
 
     unsafe { original(player_actor, variant) }
 }
@@ -159,56 +154,11 @@ fn hook_effect_core_update(node: u32) -> u32, |original| {
 // 游戏回收节点前撤销记录，避免节点地址复用后匹配到旧动作。
 crate::cb_hook! { 0x0004201C,
 fn hook_effect_core_destruct(node: u32) -> u32, |original| {
-    preview::on_destruct(node);
     effect::forget_lifetime(EffectNode::from_address(node));
     phial::forget_node(node);
     unsafe { original(node) }
 }
 }
-
-// 按需求停用攻击命中清理，保留钩子实现。
-/*
-// 原生命中计算完成后结束该玩家的盾牌特效；返回值和全部参数原样传递。
-#[forge::hook(offset = 0x00170968)]
-fn hook_attack_hit_monster(
-    hitcheck: u32,
-    hit_attack: u32,
-    monster: u32,
-    contact: u32,
-    body_contact: u32,
-    attack_contact: u32,
-    hit_part: u32,
-    shape_index: u32,
-) -> u32 {
-    let result = unsafe {
-        original!(
-            hitcheck,
-            hit_attack,
-            monster,
-            contact,
-            body_contact,
-            attack_contact,
-            hit_part,
-            shape_index
-        )
-    };
-    unsafe { effect::on_attack_hit(hit_attack) };
-    result
-}
-*/
-
-// ============================================================================
-// 已停用的钩子（旧方案：靠 SeState_Update 数帧发声）
-// ============================================================================
-//
-// 旧的"每帧数 tick + 到帧播音效"方案已按需求停用，配置也已清空（见 action.rs 的注释）。
-// 如果以后要恢复，把它们从 git 历史里取回来，并在 enable() 里重新安装即可：
-//
-// #[forge::hook(offset = 0x00281998)]
-// fn hook_action_and_efx_init(player_actor: u32, action_key: u32) -> u32 { ... }
-//
-// #[forge::hook(offset = 0x004D5E90)]
-// fn hook_se_state_update(sound_seq_ctrl: u32) -> u32 { ... }
 
 // ============================================================================
 // 启用钩子
@@ -220,37 +170,32 @@ fn hook_attack_hit_monster(
 //
 // 注意：#\[forge::hook\] 的 offset 必须是字面量，因此入口偏移直接写在钩子属性中；
 // 游戏对象字段和原生调用分别由 cb-game 的对应对象管理。
-pub fn enable(game_base: u32) {
+pub fn enable(game_base: u32) -> bool {
     let config = crate::config_file::get();
-    if config.mute_aed_phial_blood { crate::sound_bridge::install(game_base); }
-    forge::install_hook!(game_base, hook_cb_player_move);
+    action::initialize(config);
+    effect::init_lifetimes();
+    phial::initialize();
+    if !unsafe { crate::patches::install(game_base, config) } {
+        return false;
+    }
     if config.patch_srq || config.phial_charge_cues || config.sounds { forge::install_hook!(game_base, hook_srq_resource_bind); }
     if config.patch_pts || config.phial_charge_cues || config.sounds { forge::install_hook!(game_base, hook_pts_resource_load); }
     if config.sounds { forge::install_hook!(game_base, hook_se_command_dispatch); }
-    let action_enabled = config.sounds || config.effects || config.four_g.aed_explosion || config.four_g.saed_explosion;
-    // 复用已缓存的环境识别。原版继续安装函数入口钩子，重编译使用序言后的内部桥。
-    let recompiled = crate::config_io::PRESENTATION.path()
-        .is_ok_and(|path| path == crate::config_io::PRESENTATION.plugin_path);
-    if recompiled {
-        action_bridges::install(game_base, action_enabled, config.four_g.saed_explosion);
-    } else {
-        if action_enabled { forge::install_hook!(game_base, hook_cb_phial_action); }
-        if config.four_g.saed_explosion { forge::install_hook!(game_base, hook_saed_create); }
-    }
-    if config.sounds || config.effects {
+    if config.needs_action_update() { forge::install_hook!(game_base, hook_cb_phial_action); }
+    if config.four_g.saed_explosion { forge::install_hook!(game_base, hook_saed_create); }
+    if config.needs_burst_tasks() {
         forge::install_hook!(game_base, hook_cb_burst_action);
     }
-    if config.shield_thrust && (config.effects || config.sounds) {
+    if config.needs_quest_preload() {
         forge::install_hook!(game_base, hook_cb_quest_init);
+    }
+    if config.shield_thrust && (config.effects || config.sounds) {
         forge::install_hook!(game_base, hook_cb_shield_thrust_action);
     }
     if config.effects || config.four_g.aed_explosion { forge::install_hook!(game_base, hook_player_sequence_effect); }
     if config.four_g.phial_attachment || config.sounds { forge::install_hook!(game_base, hook_phial_damage); }
     if config.four_g.saed_blast { forge::install_hook!(game_base, hook_defined_effect); }
-    phial::enable(game_base);
-    // 逐个预览也需要计时与析构撤销。
-    effect::init_lifetimes();
     forge::install_hook!(game_base, hook_effect_core_update);
     forge::install_hook!(game_base, hook_effect_core_destruct);
-    // forge::install_hook!(game_base, hook_attack_hit_monster);
+    true
 }

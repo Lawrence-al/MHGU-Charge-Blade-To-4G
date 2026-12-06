@@ -8,19 +8,11 @@ pub use styles::{StyleSet, StylesConfig};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Config {
     pub enabled: bool,
-    pub moveset: MovesetConfig,
     pub saed: SaedConfig,
-    pub hitdata: bool,
-    pub style_selected: bool,
-    pub styles: StylesConfig,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MovesetConfig {
-    pub shield_multiplier: bool,
-    pub j_guard_aed: bool,
+    pub rise_arts: bool,
     pub aed_camera_shake: bool,
-    pub aed_recovery_frames: u16,
+    pub styles: StylesConfig,
+    pub aed_recovery_frames: [u16; StyleSet::COUNT as usize],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,49 +31,37 @@ pub struct ConfigError {
 impl Config {
     pub fn write_ini(&self, out: &mut dyn core::fmt::Write) -> core::fmt::Result {
         use ini::Value::{Bool, IdSet, Integer};
+        let mut styles = self.styles;
         ini::rewrite(
             include_str!("../../conf/cb_moveset_to_4g.ini"),
             out,
             |section, key| {
                 Some(match (section, key) {
                     ("plugin", "enabled") => Bool(self.enabled),
-                    ("values", "shield_multiplier") => Bool(self.moveset.shield_multiplier),
-                    ("moveset", "j_guard_aed") => Bool(self.moveset.j_guard_aed),
-                    ("values", "aed_camera_shake") => Bool(self.moveset.aed_camera_shake),
-                    ("values", "aed_recovery_frames") => Integer(self.moveset.aed_recovery_frames.into()),
                     ("saed", "enabled") => Bool(self.saed.enabled),
                     ("saed", "effect_gear") => Integer(self.saed.effect_gear.into()),
-                    ("hitdata", "enabled") => Bool(self.hitdata),
-                    ("style", "selected") => Bool(self.style_selected),
-                    ("styles", "yellow_shield_aed") => IdSet(self.styles.yellow_shield_aed.0),
-                    ("styles", "gp_recoil") => IdSet(self.styles.gp_recoil.0),
-                    ("styles", "guard_performance") => IdSet(self.styles.guard_performance.0),
-                    ("styles", "shield_thrust_yellow") => IdSet(self.styles.shield_thrust_yellow.0),
-                    ("styles", "guard_recoil_yellow") => IdSet(self.styles.guard_recoil_yellow.0),
-                    ("styles", "aed_followups") => IdSet(self.styles.aed_followups.0),
-                    ("styles", "aed_recovery") => IdSet(self.styles.aed_recovery.0),
+                    ("global", "rise_arts") => Bool(self.rise_arts),
+                    ("global", "aed_camera_shake") => Bool(self.aed_camera_shake),
+                    ("styles", name) => IdSet(styles.feature(name)?.0),
+                    ("aed_recovery_frames", id) => {
+                        Integer(u32::from(*self.aed_recovery_frames.get(id.parse::<usize>().ok()?)?))
+                    }
                     _ => return None,
                 })
             },
         )
     }
 
-    // 黄盾变AED默认3/6，GP后退与防性默认6；超解/数值仍全局，新增三项默认关闭。
     pub const DEFAULT: Self = Self {
         enabled: true,
-        moveset: MovesetConfig {
-            shield_multiplier: true,
-            j_guard_aed: true,
-            aed_camera_shake: true,
-            aed_recovery_frames: 20,
-        },
         saed: SaedConfig {
             enabled: true,
             effect_gear: 2,
         },
-        hitdata: true,
-        style_selected: false,
+        rise_arts: true,
+        aed_camera_shake: true,
         styles: StylesConfig::DEFAULT,
+        aed_recovery_frames: [20; StyleSet::COUNT as usize],
     };
 
     /// 兼容 UTF-8 BOM、CRLF、空行、# / ; 注释；缺省项沿用 DEFAULT。
@@ -89,10 +69,20 @@ impl Config {
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let mut config = Self::DEFAULT;
         let mut section = "";
-        // 兼容旧版总开关，但不保留两层控制：明确的风格列表始终优先。
-        // 仅有旧false而没有风格列表时迁移为none；旧true沿用各项新默认值。
-        let mut legacy_switches = [None; 3];
-        let mut explicit_styles = 0u8;
+        const OLD_SWITCHES: [&str; 5] = [
+            "yellow_shield_aed", "gp_recoil", "guard_performance",
+            "shield_multiplier", "hitdata",
+        ];
+        let mut legacy_switches = [None; OLD_SWITCHES.len()];
+        let mut explicit_styles = [false; OLD_SWITCHES.len()];
+        let mut rise_arts = None;
+        let mut aed_camera_shake = None;
+        let mut legacy_rise_arts = None;
+        let mut legacy_style_shake = None;
+        let mut legacy_shake = None;
+        let mut legacy_frames = None;
+        let mut explicit_frames = [false; StyleSet::COUNT as usize];
+        let mut legacy_style = false;
         for (index, line) in text.trim_start_matches('\u{FEFF}').lines().enumerate() {
             let line = line.split([';', '#']).next().unwrap().trim();
             let error = |message| ConfigError {
@@ -110,6 +100,7 @@ impl Config {
                 if ![
                     "plugin",
                     "moveset",
+                    "global",
                     "saed",
                     "hitdata",
                     "aed_followups",
@@ -117,6 +108,7 @@ impl Config {
                     "style",
                     "styles",
                     "values",
+                    "aed_recovery_frames",
                 ]
                 .contains(&section)
                 {
@@ -141,78 +133,81 @@ impl Config {
                     .filter(|v| (min..=max).contains(v))
                     .ok_or_else(|| error("integer outside the documented range"))
             };
-            let moveset = &mut config.moveset;
-            let saed = &mut config.saed;
+            let legacy_key = if (section, key) == ("hitdata", "enabled") {
+                Some("hitdata")
+            } else if matches!(
+                (section, key),
+                ("moveset", "yellow_shield_aed" | "gp_recoil" | "guard_performance")
+                    | ("values" | "moveset", "shield_multiplier")
+            ) {
+                Some(key)
+            } else {
+                None
+            };
+            if let Some(index) = legacy_key.and_then(|name| OLD_SWITCHES.iter().position(|k| *k == name)) {
+                legacy_switches[index] = Some(boolean()?);
+                continue;
+            }
             match (section, key) {
                 ("plugin", "enabled") => config.enabled = boolean()?,
-                ("moveset", "yellow_shield_aed" | "gp_recoil" | "guard_performance") => {
-                    let index = match key {
-                        "yellow_shield_aed" => 0,
-                        "gp_recoil" => 1,
-                        _ => 2,
-                    };
-                    legacy_switches[index] = Some(boolean()?);
-                }
-                ("values" | "moveset", "shield_multiplier") => {
-                    moveset.shield_multiplier = boolean()?
-                }
-                ("moveset", "j_guard_aed") => moveset.j_guard_aed = boolean()?,
-                ("moveset", "bushi_shield_thrust_aed") => {
-                    // 旧全局启停已取消；缺少新列表时使用none，不自动开启八个风格。
+                ("global", "rise_arts") => rise_arts = Some(boolean()?),
+                ("global", "aed_camera_shake") => aed_camera_shake = Some(boolean()?),
+                ("styles", "rise_arts") => legacy_rise_arts = Some(!StyleSet::parse(value).map_err(error)?.is_empty()),
+                ("styles", "aed_camera_shake") => legacy_style_shake = Some(!StyleSet::parse(value).map_err(error)?.is_empty()),
+                ("values" | "moveset", "aed_camera_shake") => legacy_shake = Some(boolean()?),
+                ("moveset", "j_guard_aed" | "bushi_shield_thrust_aed") => {
+                    // 旧全局开关曾默认给武士道开启，新版本只采用明确的风格列表。
                     boolean()?;
                 }
-                ("values" | "moveset", "aed_camera_shake") => moveset.aed_camera_shake = boolean()?,
-                ("values", "aed_recovery_frames") => moveset.aed_recovery_frames = integer(3, 120)?,
+                ("values", "aed_recovery_frames") => legacy_frames = Some(integer(3, 120)?),
+                ("aed_recovery_frames", id) => {
+                    let id = id.parse::<usize>().ok().filter(|id| *id < explicit_frames.len())
+                        .ok_or_else(|| error("style ID must be 0..7"))?;
+                    config.aed_recovery_frames[id] = integer(3, 120)?;
+                    explicit_frames[id] = true;
+                }
                 ("moveset", "aed_shake_strength") => {
                     // 旧配置只迁移读取；新版本固定 20，菜单和保存不再输出该键。
                     integer(0, 255)?;
                 }
-                ("saed", "enabled") => saed.enabled = boolean()?,
+                ("saed", "enabled") => config.saed.enabled = boolean()?,
                 // 原游戏只用 1..4；0 会让冰属性的资源子类型变成不存在的 28。
-                ("saed", "effect_gear") => saed.effect_gear = integer(1, 4)? as u8,
-                ("hitdata", "enabled") => config.hitdata = boolean()?,
+                ("saed", "effect_gear") => config.saed.effect_gear = integer(1, 4)? as u8,
                 ("aed_followups" | "overpowered", "enabled") => {
                     // 旧全局键仅验证格式，改为显式选择[styles] aed_followups。
                     boolean()?;
                 }
-                ("style", "selected") => config.style_selected = boolean()?,
-                ("styles", "yellow_shield_aed") => {
-                    config.styles.yellow_shield_aed = StyleSet::parse(value).map_err(error)?;
-                    explicit_styles |= 1;
+                ("style", "selected") => {
+                    boolean()?;
+                    legacy_style = true;
                 }
-                ("styles", "gp_recoil") => {
-                    config.styles.gp_recoil = StyleSet::parse(value).map_err(error)?;
-                    explicit_styles |= 2;
-                }
-                ("styles", "guard_performance") => {
-                    config.styles.guard_performance = StyleSet::parse(value).map_err(error)?;
-                    explicit_styles |= 4;
-                }
-                ("styles", "shield_thrust_yellow") => {
-                    config.styles.shield_thrust_yellow = StyleSet::parse(value).map_err(error)?;
-                }
-                ("styles", "guard_recoil_yellow") => {
-                    config.styles.guard_recoil_yellow = StyleSet::parse(value).map_err(error)?;
-                }
-                ("styles", "aed_followups") => {
-                    config.styles.aed_followups = StyleSet::parse(value).map_err(error)?;
-                }
-                ("styles", "aed_recovery") => {
-                    config.styles.aed_recovery = StyleSet::parse(value).map_err(error)?;
+                ("styles", name) => {
+                    let setting = config.styles.feature(name)
+                        .ok_or_else(|| error("unknown style setting"))?;
+                    *setting = StyleSet::parse(value).map_err(error)?;
+                    if let Some(index) = OLD_SWITCHES.iter().position(|key| *key == name) {
+                        explicit_styles[index] = true;
+                    }
                 }
                 _ => return Err(error("unknown setting; check its section and spelling")),
             }
         }
-        for (index, set) in [
-            &mut config.styles.yellow_shield_aed,
-            &mut config.styles.gp_recoil,
-            &mut config.styles.guard_performance,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if explicit_styles & (1 << index) == 0 && legacy_switches[index] == Some(false) {
-                *set = StyleSet::NONE;
+        config.rise_arts = rise_arts.or(legacy_rise_arts).unwrap_or(config.rise_arts);
+        config.aed_camera_shake = aed_camera_shake.or(legacy_style_shake).or(legacy_shake)
+            .unwrap_or(config.aed_camera_shake);
+        for (index, key) in OLD_SWITCHES.into_iter().enumerate() {
+            if !explicit_styles[index] && legacy_switches[index] == Some(false) {
+                *config.styles.feature(key).unwrap() = StyleSet::NONE;
+            }
+        }
+        if legacy_style && config.styles.yellow_shield_aed == StyleSet((1 << 3) | (1 << 6)) {
+            config.styles.yellow_shield_aed = StyleSet::FOUR_G;
+        }
+        if let Some(frames) = legacy_frames {
+            for (id, explicit) in explicit_frames.into_iter().enumerate() {
+                if !explicit {
+                    config.aed_recovery_frames[id] = frames;
+                }
             }
         }
         Ok(config)

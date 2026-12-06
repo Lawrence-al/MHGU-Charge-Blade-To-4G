@@ -55,31 +55,12 @@ const MASK_2_4_9: u32 = (1 << 2) | (1 << 4) | (1 << 9);
 const MASK_3_8: u32 = variants(3, 8);
 /// variant 2|3|8|9
 const MASK_2_3_8_9: u32 = (1 << 2) | (1 << 3) | (1 << 8) | (1 << 9);
-/// variant 1|7|2|9（大姐 + 超解共用的起手音）
-/// 注：只有起手 0x48 那条（已注掉）在用这个掩码，所以先允许它没有使用者
-#[allow(dead_code)]
-const MASK_1_7_2_9: u32 = (1 << 1) | (1 << 7) | (1 << 2) | (1 << 9);
 
 /// 盾斧瓶爆动作的按帧任务表
 ///
 /// 帧号含义与 4G 的 `IsActionFrameReached(player, 帧)` 一致（同一把"动作帧"尺子）；
 /// `variant` 编号两作对应：0/1 = 大姐(AED)、2/3 = 超解(SAED)，GU 另有 4~9 的子变体。
 pub const ACTION_TASKS: &[ActionTask] = &[
-    // ---- 起手那一帧（actionState == 0）----
-    // 起手音：variant 1|7|2|9 都要（attach_index 先统一用 2 试，原值 8）
-    // 2026-09-17：按需求**暂时停用**，要恢复就把下面整段解注
-    /*
-    ActionTask {
-        action_state: 0,
-        variant_mask: MASK_1_7_2_9,
-        trigger_frame: 0.0,
-        action: TaskAction::PlaySe {
-            request_id: 0x48,
-            bank: 0,
-            attach_index: 2,
-        },
-    },
-    */
     // ---- 后续帧（actionState == 1）----
     // 大姐：第1帧创建原GU盾牌闪电，持续30帧。
     ActionTask {

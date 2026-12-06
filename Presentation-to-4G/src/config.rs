@@ -46,9 +46,9 @@ impl FourGEffects {
     pub const DEFAULT: Self = Self {
         aed_explosion: true,
         saed_explosion: true,
-        phial_attachment: true,
-        ed_blast: true,
-        aed_blast: true,
+        phial_attachment: false,
+        ed_blast: false,
+        aed_blast: false,
         saed_blast: false,
     };
 }
@@ -80,6 +80,38 @@ pub struct ConfigError {
 }
 
 impl Config {
+    pub fn task_enabled(&self, task: &TaskAction, setting: &TaskSettings) -> bool {
+        setting.enabled && match task {
+            TaskAction::PlaySe { .. } => self.sounds,
+            TaskAction::CreateShieldEffect { .. } => self.effects,
+        }
+    }
+
+    pub fn needs_action_tasks(&self) -> bool {
+        ACTION_TASKS.iter().zip(&self.action)
+            .any(|(task, setting)| self.task_enabled(&task.action, setting))
+    }
+
+    pub fn needs_burst_tasks(&self) -> bool {
+        BURST_ACTION_TASKS.iter().zip(&self.burst)
+            .any(|(task, setting)| self.task_enabled(&task.action, setting))
+    }
+
+    pub fn needs_action_update(&self) -> bool {
+        self.needs_action_tasks() || self.four_g.aed_explosion || self.four_g.saed_explosion
+    }
+
+    pub fn needs_gaxe(&self) -> bool {
+        let effects = &self.four_g;
+        effects.aed_explosion || effects.saed_explosion || effects.phial_attachment
+            || effects.ed_blast || effects.aed_blast || effects.saed_blast
+            || (self.shield_thrust && self.effects && self.shield_thrust_4g)
+    }
+
+    pub fn needs_quest_preload(&self) -> bool {
+        self.needs_gaxe() || (self.shield_thrust && self.sounds)
+    }
+
     pub const DEFAULT: Self = Self {
         enabled: true,
         sounds: true,

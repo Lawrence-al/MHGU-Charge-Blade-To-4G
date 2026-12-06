@@ -115,7 +115,7 @@ unsafe extern "C" fn begin(actor: u32) -> u32 {
         motion.set_action_state(RECOVERY_STATE as u8);
         motion.blend_to_axe_idle(
             Game::new(crate::game_base()),
-            config_file::get().moveset.aed_recovery_frames,
+            config_file::get().aed_recovery_frames[usize::from(style::style_id(player))],
         );
     }
     1

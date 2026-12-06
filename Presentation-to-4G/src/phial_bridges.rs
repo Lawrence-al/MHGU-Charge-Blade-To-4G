@@ -3,7 +3,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use core::{arch::{global_asm, naked_asm}, ptr};
-use crate::patch::{self, BranchPatch};
+use crate::patch::BranchPatch;
 
 static mut ATTACHMENT_CONTINUATION: u32 = 0;
 static mut BLAST_CONTINUATION: u32 = 0;
@@ -92,8 +92,7 @@ unsafe extern "C" fn repeat_bridge() {
     );
 }
 
-pub fn install(base: u32, attachment: bool, blast: bool, aed_repeat: bool) {
-    let mut branches = Vec::new();
+pub fn collect(attachment: bool, blast: bool, aed_repeat: bool, branches: &mut Vec<BranchPatch>) {
     if attachment {
         branches.push(BranchPatch {
             offset: 0x00488358,
@@ -126,8 +125,5 @@ pub fn install(base: u32, attachment: bool, blast: bool, aed_repeat: bool) {
             continuation: ptr::addr_of_mut!(REPEAT_CONTINUATION),
             call_original: false,
         });
-    }
-    if !branches.is_empty() {
-        unsafe { patch::install("cb4g-phial", base, &[], &branches) };
     }
 }
