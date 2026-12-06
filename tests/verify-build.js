@@ -71,11 +71,15 @@ for (let i = 0; i < dynsym.size; i += dynsym.stride) {
   symbols.push({ name: string(names, u32(elf, o)), value: u32(elf, o + 4), bind: elf[o + 12] >> 4, defined: elf.readUInt16LE(o + 14) !== 0 });
 }
 const exportedNames = symbols.filter(s => s.defined && s.bind !== 0).map(s => s.name);
-const required = ['init', 'fini', 'forge_onLoad', 'forge_onInit', 'forge_onImGuiRender'];
+const required = ['init', 'fini', 'forge_onLoad', 'forge_onInit', stem === 'moveset_to_4g' ? 'cb4g_moveset_options_v1' : 'cb4g_presentation_options_v1'];
 for (const name of required) assert.ok(exportedNames.includes(name), 'missing callback: ' + name);
+for (const name of ['forge_onImGuiRender', 'gu_native_mod_switch_v1', 'gu_native_mod_settings_v1']) {
+  assert.ok(!exportedNames.includes(name), 'obsolete settings callback: ' + name);
+}
+assert.ok(!nro.includes(Buffer.from('Play 4G effect')), 'obsolete 4G effect preview');
 const imports = symbols.filter(s => !s.defined && s.bind === 1).map(s => s.name);
-for (const name of ['forge_fs_mountSaveData','forge_fs_unmountSaveData','_ZN2nn2fs14CommitSaveDataEPKc','igImFileOpen','igImFileClose','igImFileGetSize','igImFileRead','igImFileWrite']) assert.ok(imports.includes(name), 'missing automatic-storage API: ' + name);
-assert.ok(nro.includes(Buffer.from('app:/nativeNX/plugins/cb_' + stem + '.ini')), 'plugins INI path missing');
+for (const name of ['forge_fs_mountSaveData','forge_fs_unmountSaveData','_ZN2nn2fs14CommitSaveDataEPKc','_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci']) assert.ok(imports.includes(name), 'missing save-storage API: ' + name);
+assert.ok(!nro.includes(Buffer.from('app:/nativeNX/plugins/cb_' + stem + '.ini')), 'obsolete plugins INI path');
 assert.ok(nro.includes(fs.readFileSync(path.join(root, 'conf', 'cb_' + stem + '.ini'))), 'embedded default INI differs from conf');
 assert.ok(nro.includes(Buffer.from('savedata:/cb_' + stem + '.ini')), 'native save INI path missing');
 

@@ -55,13 +55,13 @@ mod state {pub struct State;pub static STATE:State=State;
     impl State{pub fn game(&self)->crate::Game{crate::Game::new(crate::BASE)}}}
 mod config_file {
     use super::*;
-    pub struct Config{pub effects:bool,pub sounds:bool,pub shield_thrust_duration:f32,pub shield_thrust_4g:bool}
+    pub struct Config{pub effects:bool,pub sounds:bool,pub shield_thrust_duration:f32,pub shield_thrust_4g:bool,pub shield_thrust:bool}
     static MODE:AtomicUsize=AtomicUsize::new(0);
     static CONFIG:[Config;4]=[
-        Config{effects:false,sounds:false,shield_thrust_duration:30.0,shield_thrust_4g:false},
-        Config{effects:true,sounds:false,shield_thrust_duration:30.0,shield_thrust_4g:false},
-        Config{effects:false,sounds:true,shield_thrust_duration:30.0,shield_thrust_4g:false},
-        Config{effects:true,sounds:true,shield_thrust_duration:30.0,shield_thrust_4g:true}];
+        Config{effects:false,sounds:false,shield_thrust_duration:30.0,shield_thrust_4g:false,shield_thrust:true},
+        Config{effects:true,sounds:false,shield_thrust_duration:30.0,shield_thrust_4g:false,shield_thrust:true},
+        Config{effects:false,sounds:true,shield_thrust_duration:30.0,shield_thrust_4g:false,shield_thrust:true},
+        Config{effects:true,sounds:true,shield_thrust_duration:30.0,shield_thrust_4g:true,shield_thrust:true}];
     pub fn get()->&'static Config{&CONFIG[MODE.load(Ordering::Relaxed)]}
     pub fn set(mode:usize){MODE.store(mode,Ordering::Relaxed);}
 }

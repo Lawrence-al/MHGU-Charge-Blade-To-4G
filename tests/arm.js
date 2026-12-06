@@ -101,7 +101,9 @@ class Arm {
       const sd = ((ins >>> 12) & 15) * 2 + ((ins >>> 22) & 1);
       const sn = ((ins >>> 16) & 15) * 2 + ((ins >>> 7) & 1);
       const sm = (ins & 15) * 2 + ((ins >>> 5) & 1);
-      if ((ins & 0x0FF00FFF) === 0x01900F9F) {
+      if ((ins & 0x0FFF0FF0) === 0x016F0F10) {
+        this.r[(ins >>> 12) & 15] = Math.clz32(reg(ins & 15));
+      } else if ((ins & 0x0FF00FFF) === 0x01900F9F) {
         // 单线程32位LDREX/STREX，用于生产STATE的计数和归属缓存原子访问。
         this.exclusiveAddress = reg((ins >>> 16) & 15);
         this.r[(ins >>> 12) & 15] = this.read(this.exclusiveAddress);
@@ -221,9 +223,14 @@ class Arm {
           this.bytes.set(addr, reg(rd) & 255); this.bytes.set(addr + 1, (reg(rd) >>> 8) & 255);
         }
         if (!pre || ins & (1 << 21)) this.r[rn] = adjusted;
-      } else if ((ins & 0x0FE0007F) === 0x07C0001F) {
+      } else if ((ins & 0x0FE00070) === 0x07E00050) {
+        const rd = (ins >>> 12) & 15, low = (ins >>> 7) & 31, width = ((ins >>> 16) & 31) + 1;
+        this.r[rd] = (reg(ins & 15) >>> low) & (0xFFFFFFFF >>> (32 - width));
+      } else if ((ins & 0x0FE00070) === 0x07C00010) {
         const rd = (ins >>> 12) & 15, low = (ins >>> 7) & 31, high = (ins >>> 16) & 31;
-        this.r[rd] &= ~((0xFFFFFFFF >>> (31 - high + low)) << low);
+        const mask = (0xFFFFFFFF >>> (31 - high + low)) << low;
+        const value = (ins & 15) === 15 ? 0 : reg(ins & 15) << low;
+        this.r[rd] = (this.r[rd] & ~mask) | (value & mask);
       } else if ((ins & 0x0FFF03F0) === 0x06FF0070) {
         const rd = (ins >>> 12) & 15, amount = ((ins >>> 10) & 3) * 8;
         this.r[rd] = rotate(reg(ins & 15), amount) & 0xFFFF;
@@ -242,10 +249,11 @@ class Arm {
         const operand = ins & (1 << 25) ? { value: rotate(ins & 255, shift),
           carry: shift ? !!(rotate(ins & 255, shift) >>> 31) : this.flags.c } : shifted();
         const value = operand.value, a = reg(rn);
-        if (op === 10 || op === 2) {
-          const result = (a - value) >>> 0;
-          if (op === 10 || (ins & (1 << 20))) this.flags = { n: !!(result >>> 31), z: result === 0, c: a >= value, v: !!(((a ^ value) & (a ^ result)) >>> 31) };
-          if (op === 2) this.r[rd] = result;
+        if (op === 10 || op === 2 || op === 3) {
+          const left = op === 3 ? value : a, right = op === 3 ? a : value;
+          const result = (left - right) >>> 0;
+          if (op === 10 || (ins & (1 << 20))) this.flags = { n: !!(result >>> 31), z: result === 0, c: left >= right, v: !!(((left ^ right) & (left ^ result)) >>> 31) };
+          if (op !== 10) this.r[rd] = result;
         } else if (op === 0 || op === 8) {
           const result = (a & value) >>> 0;
           if (op === 0) this.r[rd] = result;

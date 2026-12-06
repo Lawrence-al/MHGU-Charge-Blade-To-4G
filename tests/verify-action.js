@@ -1,6 +1,8 @@
 // 新旧实际任务执行器在同一模拟对象字段上执行，对照发声／特效调用与 MSS 拦截。
 const {fs,path,root,dir,modulePath,rustPath,run} = require('./host');
 const gameModules = require('./game-host');
+const burstHook = fs.readFileSync(path.join(root, 'Presentation-to-4G/src/hooks.rs'), 'utf8')
+  .match(/fn hook_cb_burst_action[^\n]+\|original\| \{([\s\S]*?)\r?\n\}\r?\n\}/)[1];
 const effectFile=path.join(dir,'action-effect-host.rs');
 fs.writeFileSync(effectFile,fs.readFileSync(path.join(root,'game-api/src/effect.rs'),'utf8') + `
 impl From<u32> for crate::player::ChargeBladePlayer {
@@ -16,7 +18,13 @@ pub unsafe fn create_timed_on_shield<P:Into<crate::player::ChargeBladePlayer>>(p
 const modules=gameModules().replace(modulePath('game-api/src/effect.rs','effect'),`#[path=${rustPath(effectFile)}] pub mod effect;`);
 const soundFile=path.join(dir,'action-sound-host.rs');
 fs.writeFileSync(soundFile,fs.readFileSync(path.join(root,'game-api/src/sound.rs'),'utf8') +
-  '\npub use crate::presentation_sound::play_se_ex;\n');
+  `
+pub use crate::presentation_sound::play_se_for;
+pub unsafe fn play_se_ex(request:u16,bank:u16,attach:i32,pool:u32)->bool {
+  let owner=unsafe{crate::runtime::owner()};
+  unsafe{play_se_for(owner,request,bank,attach,pool)}
+}
+`);
 run('verify-action-runner',`
 #![allow(dead_code)]
 extern crate self as forge;
@@ -28,6 +36,13 @@ thread_local! {
 }
 #[macro_export] macro_rules! error {($($arg:tt)*)=>{{let _=format!($($arg)*);}};}
 pub mod log {pub mod prelude {pub use crate::error;}}
+pub mod os {pub mod sync {
+  pub use std::sync::LazyLock;
+  pub struct Mutex(std::sync::Mutex<()>);
+  impl Mutex {pub fn new()->Self{Self(std::sync::Mutex::new(()))}}
+  pub struct ScopedLock<'a>(#[allow(dead_code)] std::sync::MutexGuard<'a,()>);
+  impl<'a> ScopedLock<'a>{pub fn new(m:&'a Mutex)->Self{Self(m.0.lock().unwrap())}}
+}}
 ${modules.replace(modulePath('game-api/src/sound.rs','sound'),`#[path=${rustPath(soundFile)}] pub mod sound;`)}
 ${modulePath('Presentation-to-4G/src/action.rs','action')}
 ${modulePath('Presentation-to-4G/src/state.rs','state')}
@@ -41,7 +56,13 @@ mod config_file {
 ${modulePath('Presentation-to-4G/src/sound.rs','presentation_sound')}
 ${modulePath('tests/data/presentation-reference.rs','reference')}
 pub use reference::{old_action, constant};
-mod runtime {pub fn set_master_player(address:u32) {crate::state::STATE.set_player(crate::player::ChargeBladePlayer::from_address(address));}}
+mod runtime {
+  std::thread_local! {static PLAYER:std::cell::Cell<u32>=const{std::cell::Cell::new(0)};}
+  pub fn set_master_player(address:u32){PLAYER.with(|p|p.set(address));}
+  pub unsafe fn owner()->crate::sound::SeOwner {
+    PLAYER.with(|p|unsafe{crate::player::ChargeBladePlayer::from_address(p.get()).sound_sequence().owner()})
+  }
+}
 mod memory {
   pub unsafe fn read_u8(address:u32)->u8 {crate::FIELDS.with(|v|v.borrow()[&address])}
   pub unsafe fn read_u16(address:u32)->u16 {u16::from_le_bytes(unsafe{[read_u8(address),read_u8(address+1)]})}
@@ -63,6 +84,10 @@ fn take()->Vec<Event>{EVENTS.with(|v|std::mem::take(&mut*v.borrow_mut()))}
 fn four_g(bits:u32)->config::FourGEffects {config::FourGEffects{
   aed_explosion:bits&1!=0,saed_explosion:bits&2!=0,phial_attachment:bits&4!=0,
   ed_blast:bits&8!=0,aed_blast:bits&16!=0,saed_blast:bits&32!=0}}
+fn burst_hook(player_actor:u32,variant:u32,original:unsafe fn(u32,u32)->u32)->u32 {
+  use player::ChargeBladePlayer;
+  ${burstHook}
+}
 fn main() {
   use player::ChargeBladePlayer;
   state::STATE.initialize(0);
@@ -140,6 +165,100 @@ fn main() {
       assert_eq!(take(),vec![Event::Effect(actor,0x258+element as u16,duration)]);
     }
   }}}
+  let mut prelude=config::Config::DEFAULT;
+  prelude.sounds=false;prelude.burst[3].duration_frames=23.0;
+  config_file::set(prelude);
+  unsafe{memory::write_u32(actor+0x10000+0x356,0);memory::write_u8(actor+6,1);}
+  for (id,variant,expected) in [(0xB6u32,0x10,true),(0xB8,0x11,true),(0x44,0x10,false)] {
+    unsafe{memory::write_u32(actor+ChargeBladePlayer::ACTION_ID_OFFSET,id);memory::write_u8(actor+5,0);}
+    assert_eq!(burst_hook(actor,variant,|_,v|v),variant);
+    unsafe{memory::write_u32(actor+0x500,26f32.to_bits());memory::write_u8(actor+5,2);}
+    assert_eq!(burst_hook(actor,variant,|_,v|v),variant);
+    assert_eq!(take(),if expected{vec![Event::Effect(actor,0x258,23.)]}else{vec![]});
+  }
+  let actors=[0x26000000u32,0x27000000];
+  for (index,actor) in actors.into_iter().enumerate() {
+    unsafe {
+      memory::write_u32(actor+0x1280,actor+0x80);
+      memory::write_u32(actor+0x13C4,actor+0x10000);
+      memory::write_u32(actor+0x10000+0x356,index as u32);
+      memory::write_u32(actor+0x500,120f32.to_bits());
+      memory::write_u8(actor+6,1);
+    }
+  }
+  config_file::set(config::Config::DEFAULT);
+  action::initialize(config_file::get());
+  let orders:&[&[(usize,bool)]]=&[
+    &[(0,false),(0,true),(1,false),(1,true)],
+    &[(0,false),(1,false),(0,true),(1,true)],
+    &[(0,false),(1,false),(1,true),(0,true)],
+    &[(1,false),(1,true),(0,false),(0,true)],
+    &[(1,false),(0,false),(1,true),(0,true)],
+    &[(1,false),(0,false),(0,true),(1,true)],
+    &[(0,false),(0,true),(1,false),(0,true),(1,true)],
+  ];
+  let mut interleaved=0;
+  for burst in [false,true] {for a_variant in [1,2] {for b_variant in [1,2] {
+    let variants=[a_variant,b_variant];let stage=if burst{2}else{1};
+    let expected:[Vec<Event>;2]=std::array::from_fn(|index| {
+      unsafe {
+        if burst {old_action::on_burst_action_frame(actors[index],variants[index],0);
+          old_action::on_burst_action_frame(actors[index],variants[index],stage);}
+        else {old_action::on_phial_action_frame(actors[index],variants[index],0);
+          old_action::on_phial_action_frame(actors[index],variants[index],stage);}
+      }
+      take()
+    });
+    for order in orders {
+      let mut fired=[false;2];let mut events=Vec::new();
+      for &(index,trigger) in *order {
+        let state=if trigger{stage}else{0};
+        if !trigger {fired[index]=false;}
+        else if !fired[index] {events.extend(expected[index].iter().cloned());fired[index]=true;}
+        unsafe {
+          let player=ChargeBladePlayer::from_address(actors[index]);
+          if burst {action::on_burst_action_frame(player,variants[index],state);}
+          else {action::on_phial_action_frame(player,variants[index],state);}
+        }
+      }
+      assert_eq!(take(),events,"burst={burst} variants={variants:?} order={order:?}");
+      interleaved+=1;
+    }
+  }}}
+  let mut c=config::Config::DEFAULT;c.sounds=false;config_file::set(c);action::initialize(&c);
+  for burst in [false,true] {
+    let player=ChargeBladePlayer::from_address(actors[0]);
+    let variant=if burst{2}else{1};let stage=if burst{2}else{1};
+    for (variant,state) in [(variant,0),(variant,stage),(32,0),(variant,stage)] {
+      unsafe {if burst {action::on_burst_action_frame(player,variant,state);}
+        else {action::on_phial_action_frame(player,variant,state);}}
+    }
+    assert_eq!(take(),vec![Event::Effect(actors[0],0x258,if burst{25.}else{30.});2],
+      "unknown variants retain the original stage reset semantics");
+  }
+  let threads:Vec<_>=[0x28000000u32,0x29000000].into_iter().map(|actor|std::thread::spawn(move|| {
+    unsafe {
+      memory::write_u32(actor+0x13C4,actor+0x10000);
+      memory::write_u32(actor+0x10000+0x356,0);
+      memory::write_u32(actor+0x500,1f32.to_bits());
+    }
+    for _ in 0..256 {
+      let player=ChargeBladePlayer::from_address(actor);
+      unsafe {action::on_phial_action_frame(player,1,0);}
+      std::thread::yield_now();
+      unsafe {action::on_phial_action_frame(player,1,1);action::on_phial_action_frame(player,1,1);}
+      assert_eq!(take(),vec![Event::Effect(actor,0x258,30.)]);
+    }
+  })).collect();
+  for thread in threads {thread.join().unwrap();}
+  c.effects=false;config_file::set(c);action::initialize(&c);
+  unsafe {
+    action::on_phial_action_frame(ChargeBladePlayer::from_address(0xDEAD0000),1,0);
+    action::on_burst_action_frame(ChargeBladePlayer::from_address(0xDEAD0000),1,0);
+  }
+  assert!(take().is_empty(),"disabled task groups perform no memory reads or events");
+  assert_eq!(std::mem::size_of::<state::PresentationState>(),4,"release state contains only the game base");
   println!("PASS: {cases} original GU action-runner cases plus {independent} six-flag independence cases match; GU IDs, sounds and custom main/preparation durations retained for all64 combinations");
+  println!("PASS: {interleaved} two-player interleavings, explicit per-player owners, 512 concurrent action cycles, duplicate-frame suppression and disabled-runner bypass");
 }
 `);

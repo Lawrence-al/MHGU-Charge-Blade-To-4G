@@ -11,6 +11,8 @@ let numeric = fs.readFileSync(path.join(root,'Moveset-to-4G/src/instruction_hook
   .replace(/global_asm!\([^;]+;\s*/g,'')
   .replace(/macro_rules! bridge \{[\s\S]*?\n\}/,'')
   .replace(/^bridge!\(\s*(\w+),[\s\S]*?\);\r?\n/gm,(_,name)=>'unsafe extern "C" fn '+name+'(){}\n');
+numeric = numeric.replace(/macro_rules! style_bridge \{[\s\S]*?\n\}/,'')
+  .replace(/^style_bridge!\((\w+),[^\n]+\n/gm,(_,name)=>'unsafe extern "C" fn '+name+'(){}\n');
 if(numeric.includes('naked_asm!')||numeric.includes('bridge!('))throw Error('incomplete instruction-hook adapter');
 const numericPath=path.join(require('./host').dir,'instruction-hooks-host.rs');
 fs.writeFileSync(numericPath,numeric);
@@ -28,7 +30,7 @@ ${hostBridge('Moveset-to-4G/src/guard.rs', 'guard')}
 #[path = ${JSON.stringify(numericPath.replaceAll('\\','/'))}] mod instruction_hooks;
 mod style {
     use cb_game::player::ChargeBladePlayer;
-    pub enum Feature { GpRecoil, GuardPerformance, ShieldThrustYellow, GuardRecoilYellow }
+    pub enum Feature { GpRecoil, GuardPerformance, ShieldThrustYellow, GuardRecoilYellow, JGuardAed, ShieldMultiplier, AedCameraShake }
     pub unsafe fn enabled_for(_:ChargeBladePlayer,_:Feature)->bool {false}
     static mut SLOTS:[u32;3]=[0;3];
     pub fn collect(v:&mut Vec<crate::patch::BranchPatch>) {
@@ -38,6 +40,11 @@ mod style {
     }
 }
 mod config_file{pub fn get()->&'static crate::config::Config{&crate::config::Config::DEFAULT}}
+mod rise {
+    pub fn native_guard_motion(_:u32,_:u32)->bool{false}
+    pub fn counter_morph_guard_open(_:u32)->bool{false}
+}
+fn game_base()->u32{BASE}
 mod recovery {
     static mut SLOTS:[u32;2]=[0;2];
     pub fn collect(v:&mut Vec<crate::patch::BranchPatch>) {
@@ -105,12 +112,12 @@ fn all_feature_combinations() {
         let on=|bit:usize| mask&(1u16<<bit)!=0;
         let mut c=config::Config::DEFAULT;
         let styles=|on|if on {config::StyleSet::FOUR_G}else{config::StyleSet::NONE};
-        c.styles.yellow_shield_aed=styles(on(0)); c.moveset.shield_multiplier=on(1); c.moveset.aed_camera_shake=on(2); c.styles.gp_recoil=styles(on(3)); c.moveset.j_guard_aed=on(4);
+        c.styles.yellow_shield_aed=styles(on(0)); c.styles.shield_multiplier=styles(on(1)); c.aed_camera_shake=on(2); c.styles.gp_recoil=styles(on(3)); c.styles.j_guard_aed=styles(on(4));
         c.styles.shield_thrust_yellow=styles(on(8));
         c.styles.guard_performance=styles(on(9));
         c.styles.guard_recoil_yellow=styles(on(10));
         c.styles.aed_recovery=styles(on(11));
-        c.saed.enabled=on(5); c.styles.aed_followups=styles(on(6)); c.hitdata=on(7);
+        c.saed.enabled=on(5); c.styles.aed_followups=styles(on(6)); c.styles.hitdata=styles(on(7));
         let p=unsafe { patches::selected(BASE,&c) };
         let expected:Vec<_>=groups.iter().enumerate().filter(|(i,_)| on(*i)).flat_map(|(_,g)| g.iter().copied()).collect();
         assert_eq!(p.words.iter().map(|&(o,_,v)| (o,v)).collect::<Vec<_>>(),expected,"mask={mask}");
@@ -130,24 +137,23 @@ fn actual_ini_defaults_and_parsing() {
     assert!(config::Config::DEFAULT.styles.aed_followups.is_empty());
     assert!(config::Config::DEFAULT.styles.shield_thrust_yellow.is_empty());
     assert!(config::Config::DEFAULT.styles.guard_recoil_yellow.is_empty());
-    assert!(config::Config::DEFAULT.moveset.j_guard_aed);
+    assert!(config::Config::DEFAULT.styles.j_guard_aed.is_empty()); assert!(config::Config::DEFAULT.styles.counter_morph_sword.is_empty());
     assert_eq!(config::Config::DEFAULT.styles.aed_recovery,config::StyleSet::NONE);
     assert!(config::Config::parse("[plugin]\\nenabled=true").unwrap().styles.aed_recovery.is_empty());
     assert_eq!(config::Config::parse("[styles]\\naed_recovery=6").unwrap().styles.aed_recovery,config::StyleSet::FOUR_G);
-    assert_eq!(config::Config::DEFAULT.moveset.aed_recovery_frames,20);
+    assert_eq!(config::Config::DEFAULT.aed_recovery_frames,[20;8]);
     for id in 0..=255 {
-        for (index,set) in [config::Config::DEFAULT.styles.yellow_shield_aed,config::Config::DEFAULT.styles.gp_recoil,config::Config::DEFAULT.styles.guard_performance].into_iter().enumerate() {
-            assert_eq!(set.contains(id),id==6||(index==0&&id==3),"AED defaults to Adept/4G; GP and guard remain 4G only");
+        for set in [config::Config::DEFAULT.styles.yellow_shield_aed,config::Config::DEFAULT.styles.gp_recoil,config::Config::DEFAULT.styles.guard_performance,config::Config::DEFAULT.styles.hitdata,config::Config::DEFAULT.styles.shield_multiplier] {
+            assert_eq!(set.contains(id),id==6,"keep all enabled defaults on 4G");
         }
     }
     assert!(config::Config::parse("[moveset]\\nguard_performance=false").unwrap().styles.guard_performance.is_empty());
     assert!(text.find("[styles]").unwrap()<text.find("[saed]").unwrap());
-    assert!(text.find("[moveset]").unwrap()<text.find("[saed]").unwrap());
     assert!(text.find("aed_followups = none").unwrap()<text.find("[saed]").unwrap());
-    assert!(text.find("[saed]").unwrap()<text.find("[values]").unwrap());
-    assert!(text.find("[values]").unwrap()<text.find("[hitdata]").unwrap());
+    assert!(text.find("[aed_recovery_frames]").unwrap()<text.find("[saed]").unwrap());
+    assert!(text.find("[saed]").unwrap()<text.find("[global]").unwrap());
     let independent=config::Config::parse("[moveset]\\nj_guard_aed=false\\n[styles]\\nshield_thrust_yellow=7").unwrap();
-    assert!(!independent.moveset.j_guard_aed);assert!(independent.styles.shield_thrust_yellow.contains(7));
+    assert!(independent.styles.j_guard_aed.is_empty());assert!(independent.styles.shield_thrust_yellow.contains(7));
     assert!(text.len()<8192);
     let c=config::Config::parse("\\u{feff}; comment\\r\\n[plugin]\\r\\nenabled=false # no hooks\\r\\n[saed]\\r\\nenabled=false\\r\\neffect_gear=4\\r\\n").unwrap();
     assert!(!c.enabled); assert!(!c.saed.enabled); assert_eq!(c.saed.effect_gear,4);
@@ -172,7 +178,7 @@ fn configured_values_and_unified_saed_switch() {
         let p=unsafe { patches::selected(BASE,&c) };
         assert_eq!(p.words.len(),3); assert!(!c.needs_phial()); assert!(c.needs_hitdata());
         assert!(p.words.iter().all(|w|!(${JSON.stringify(fixtures.saed.map(w => w[0]))}).contains(&w.0)));
-        c.hitdata=false; assert!(c.needs_hitdata());
+        c.styles.hitdata=config::StyleSet::NONE; assert!(c.needs_hitdata());
     }
 }
 #[test]
@@ -220,7 +226,7 @@ fn legacy_masters_migrate_without_overriding_explicit_lists() {
     let old=config::Config::parse("[moveset]\\nshield_multiplier=false\\naed_camera_shake=false").unwrap();
     let new=config::Config::parse("[values]\\nshield_multiplier=false\\naed_camera_shake=false").unwrap();
     assert_eq!(old,new);let mut out=String::new();old.write_ini(&mut out).unwrap();
-    assert!(out.contains("[values]"));assert_eq!(config::Config::parse(&out).unwrap(),new);
+    assert!(out.contains("[aed_recovery_frames]"));assert_eq!(config::Config::parse(&out).unwrap(),new);
     for (old,key) in [("[moveset]\\nbushi_shield_thrust_aed=true\\n","shield_thrust_yellow"),("[aed_followups]\\nenabled=true\\n","aed_followups"),("[overpowered]\\nenabled=true\\n","aed_followups")] {
         let c=config::Config::parse(old).unwrap();assert!(c.styles.shield_thrust_yellow.is_empty()&&c.styles.aed_followups.is_empty());
         for text in [format!("{old}[styles]\\n{key}=7\\n"),format!("[styles]\\n{key}=7\\n{old}")] {
@@ -231,15 +237,15 @@ fn legacy_masters_migrate_without_overriding_explicit_lists() {
 #[test]
 fn every_preflight_field_and_hook_failure_rolls_back() {
     let mut c=config::Config::DEFAULT;c.styles.aed_followups=config::StyleSet::ALL;c.styles.aed_recovery=config::StyleSet::FOUR_G; let p=unsafe { patches::selected(BASE,&c) };
-    assert_eq!((p.words.len(),p.branches.len()),(24,18));
+    assert_eq!((p.words.len(),p.branches.len()),(24,17));
     let offsets:Vec<_>=p.words.iter().map(|w|w.0).chain(p.branches.iter().flat_map(|b|[b.offset,b.offset+4])).collect();
     for cheated in [false,true] {
         reset(&p,cheated); let before=snapshot(); assert!(unsafe { patches::install(BASE,&c) });
         for (&address,&byte) in &before {if !p.branches.iter().any(|b|address>=BASE+b.offset&&address<BASE+b.offset+8){assert_eq!(get_bytes(address,1)[0],byte,"no direct word/literal patch");}}
         for b in &p.branches { assert_eq!(unsafe{read_main(BASE+b.offset)},0xE51FF004); assert_eq!(unsafe{read_main(BASE+b.offset+4)},b.target); assert_eq!(unsafe{ptr::read_volatile(b.continuation)},if b.call_original{BASE+b.offset+0x01000000}else{BASE+b.offset+8}); }
         for offset in (0x013F1EEC..0x013F1FA0).step_by(4) { assert_eq!(unsafe{read_main(BASE+offset)},0xDEADC0DE); }
-        assert_eq!(CALLS.with(|v|v.borrow().len()),18);assert!(RESTORES.with(|v|v.borrow().is_empty()),"Forge owns normal cache maintenance");
-        for failed in 0..18 {
+        assert_eq!(CALLS.with(|v|v.borrow().len()),p.branches.len());assert!(RESTORES.with(|v|v.borrow().is_empty()),"Forge owns normal cache maintenance");
+        for failed in 0..p.branches.len() {
             reset(&p,cheated); FAIL_AT.with(|v|*v.borrow_mut()=failed); let before=snapshot();
             assert!(!unsafe{patches::install(BASE,&c)}); assert_eq!(snapshot(),before); assert_eq!(CALLS.with(|v|v.borrow().len()),failed+1);assert_eq!(RESTORES.with(|v|v.borrow().len()),failed+1);
         }
@@ -248,4 +254,4 @@ fn every_preflight_field_and_hook_failure_rolls_back() {
 }
 `;
 run('verify-config-install', source, ['--test-threads=1'], true);
-console.log('PASS: INI/defaults/errors, 4096 feature combinations, 18 standard Forge hooks, untouched main literals/instructions outside hooks and 36 partial-install rollback cases; public actions/HDP stay registered');
+console.log('PASS: INI/defaults/errors, 4096 feature combinations, untouched main literals/instructions outside hooks and rollback; public actions/HDP stay registered');

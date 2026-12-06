@@ -66,7 +66,7 @@ fn main(){
   let set=|on|if on{config::StyleSet::FOUR_G}else{config::StyleSet::NONE};
   c.enabled=bits&1!=0;c.styles.aed_followups=set(bits&2!=0);c.hitdata=bits&4!=0;c.saed.enabled=bits&8!=0;
   c.styles.yellow_shield_aed=if bits&16!=0{config::StyleSet::FOUR_G}else{config::StyleSet::NONE};
-  c.styles.gp_recoil=if bits&32!=0{config::StyleSet::FOUR_G}else{config::StyleSet::NONE};c.moveset.j_guard_aed=bits&64!=0;
+  c.styles.gp_recoil=if bits&32!=0{config::StyleSet::FOUR_G}else{config::StyleSet::NONE};c.styles.j_guard_aed=if bits&64!=0{config::StyleSet::ALL}else{config::StyleSet::NONE};
   c.styles.shield_thrust_yellow=set(bits&128!=0);c.moveset.aed_camera_shake=bits&256!=0;
   c.styles.guard_recoil_yellow=set(bits&512!=0);
   c.styles.aed_recovery=set(bits&1024!=0);

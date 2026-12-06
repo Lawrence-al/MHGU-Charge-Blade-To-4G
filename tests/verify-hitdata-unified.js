@@ -6,6 +6,7 @@ const dump = process.argv[2];
 if (!dump) throw Error('用法：node tests/verify-hitdata.js "MHGU dump 目录"');
 const originalFile = path.join(dump, 'romfs/nativeNX/arc/player/quest/w14-arc/player/hit/pl_we14_hitdata.4E2EF008');
 const original = fs.readFileSync(originalFile);
+const embeddedFile = path.join(root, 'assets/romfs/nativeNX/arc/player/quest/w14.arc/hit/pl_we14_hitdata.4E2EF008');
 
 const source = fs.readFileSync(path.join(root, 'Moveset-to-4G/src/hitdata/mod.rs'), 'utf8');
 const split = source.indexOf('#[cfg(target_arch = "arm")]');
@@ -83,13 +84,20 @@ macro_rules! original { ($resource:expr,$stream:expr)=>{native::load_original($r
 ${callback}
 fn main() {
     let original=std::fs::read(std::env::args().nth(1).unwrap()).unwrap();
+    let embedded=include_bytes!(${rustPath(embeddedFile)});
     let original_4f=&original[16+79*56..];
+    for row in 0..0x4F {
+        let offset=16+row as usize*56;
+        assert_eq!(hitdata::records::record(row).unwrap(),&embedded[offset..offset+56]);
+    }
+    assert_eq!(hitdata::records::record(0x4F).unwrap(),original_4f);
+    assert!(hitdata::records::record(0x50).is_none());
     let mut cases=0;
-    for input in [original.as_slice(),hitdata::records::ASSET.as_slice()] {
+    for input in [original.as_slice(),embedded.as_slice()] {
     for path in ["player\\\\hit\\\\pl_we14_hitdata","HIT/PL_WE14_HITDATA.hdp","player/hit/pl_we13_hitdata"] {
     for count in [79u32,80,81] { for asset in [false,true] { for third in [false,true] { for enabled in [false,true] {
     for result in [0,1,7] { for _reload in 0..2 {
-        let mut c=config::Config::DEFAULT; c.hitdata=asset;c.saed.enabled=third;c.enabled=enabled;config_file::set(c);
+        let mut c=config::Config::DEFAULT; c.styles.hitdata=if asset{config::StyleSet::FOUR_G}else{config::StyleSet::NONE};c.saed.enabled=third;c.enabled=enabled;config_file::set(c);
         // 已有 81 条时故意污染 0x50，确认公共加载会恢复新记录而不再次分配。
         let mut loaded=input.to_vec();if count==81 { loaded.extend_from_slice(&[0xA5;56]); } loaded[8..12].copy_from_slice(&count.to_le_bytes());
         let data=loaded.clone().into_boxed_slice();let old=data.as_ptr() as usize;
@@ -100,7 +108,6 @@ fn main() {
         let extended=accepted&&count==80;
         let mut expected=loaded;
         if extended {expected.extend_from_slice(include_bytes!(${rustPath(path.join(root, 'tests/data/saed-hdp50.bin'))}));expected[8..12].copy_from_slice(&81u32.to_le_bytes());}
-        if accepted&&enabled&&asset {expected[16..16+79*56].copy_from_slice(&hitdata::records::ASSET[16..16+79*56]);expected[16+79*56..4496].copy_from_slice(original_4f);}
         if accepted {let offset=4496;expected[offset..4552].copy_from_slice(include_bytes!(${rustPath(path.join(root, 'tests/data/saed-hdp50.bin'))}));}
         native::STATE.with(|s|{let s=s.borrow();assert_eq!(s.loads,1);assert_eq!(s.allocations,usize::from(extended));assert_eq!(s.frees,usize::from(extended));assert_eq!(s.buffers.len(),1);assert_eq!(s.buffers[0].as_ref(),expected,"path={path} count={count} asset={asset} third={third} enabled={enabled} result={result}");if result!=0 {let current=s.fields[&(address+0x64)];assert_eq!(current,s.buffers[0].as_ptr() as usize);assert_eq!(s.fields[&(address+0x68)],current+16);}});
         // 同一资源再次进入补充逻辑时，已有的 81 条不得再分配／释放一次。
@@ -111,11 +118,11 @@ fn main() {
         cases+=1;
     } } } } } }
     } }
-    println!("PASS: {cases} actual unified HDP loader/callback cases; all plugin/Hitdata/SAED switches, always 81 records, fixed 0x50 even when disabled, original 80 records only under plugin+Hitdata, corrupt-81 repair, repeat/reload, allocator ownership and both resource pointers");
+    println!("PASS: {cases} HDP loads preserve the original 80 rows across styles, repair row 0x50 and keep allocator ownership; alternate rows are read-only");
 }
 `, [originalFile]);
 const plugin = loadPlugin(path.join(root, 'Moveset-to-4G'), 'moveset_to_4g');
-const embedded = fs.readFileSync(path.join(root, 'assets/romfs/nativeNX/arc/player/quest/w14.arc/hit/pl_we14_hitdata.4E2EF008'));
+const embedded = fs.readFileSync(embeddedFile);
 assert.ok(plugin.nro.includes(embedded.subarray(16, 16 + 79 * 56)), 'NRO 未包含完整 asset 0x00..0x4E');
 assert.ok(plugin.nro.includes(original.subarray(16 + 79 * 56)), 'NRO 未包含完整原版 0x4F');
 console.log('PASS: merged ARM NRO contains full asset records 0x00..0x4E and original 0x4F snapshot');

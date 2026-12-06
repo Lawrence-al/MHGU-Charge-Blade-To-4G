@@ -136,21 +136,29 @@ assert.equal(count,32256);
 const quest=plugin.symbol('hook_cb_quest_init8___detour');
 const questSlot=plugin.symbol('hook_cb_quest_init10___ORIGINAL');
 const pel=plugin.symbol('gaxe3pel');
-for(const base of [0x70000000,0x4C000000])for(const fourG of [false,true])for(const mode of modes){
+const tails=plugin.symbol('gaxe5tails');
+let questCases=0;
+for(const base of [0x70000000,0x4C000000])for(const fourG of [false,true])for(const mode of modes)
+  for(const effectMask of [0,1,2,4,8,16,32]){
   const r=Array(16).fill(0);r[0]=0x20000000;r[13]=0x22001000;r[14]=0xFFFFF000;
   const cpu=new Arm(r,[{base,data:plugin.nro}],[[base+questSlot.value,0x23000000]],
     [[base+configValue+8,Number(mode.effects)],[base+configValue+selectorOffset,Number(fourG)],
-      [base+configValue+1,Number(mode.sounds)]]);
+      [base+configValue+1,Number(mode.sounds)],[base+configValue+9,1],
+      ...Array.from({length:6},(_,i)=>[base+configValue+220+i,Number((effectMask&(1<<i))!==0)])]);
   const events=[];
   cpu.externalCalls.set(0x23000000,c=>{assert.equal(c.r[0],r[0]);events.push('original');c.r[0]=0x12345678;});
   cpu.externalCalls.set(base+getConfig.value,c=>{c.r[0]=base+configValue;});
   cpu.externalCalls.set(base+pel.value,c=>{events.push('load-effect');c.r[0]=1;c.r[1]=0x30000000;});
+  cpu.externalCalls.set(base+tails.value,c=>{events.push('load-tails');c.r[0]=1;c.r[1]=0x30000100;});
   cpu.externalCalls.set(base+assets.value,c=>{events.push('load-sound');c.r[0]=1;c.r[1]=0x38000000;});
-  cpu.run(base+quest.value,r[14],100);
-  assert.deepEqual(events,['original',...(mode.effects&&fourG?['load-effect']:[]),...(mode.sounds?['load-sound']:[])]);
+  cpu.run(base+quest.value,r[14],200);
+  assert.deepEqual(events,['original',...(effectMask!==0||mode.effects&&fourG?['load-effect']:[]),
+    ...(effectMask&3?['load-tails']:[]),...(mode.sounds?['load-sound']:[])]);
+  questCases++;
   assert.equal(cpu.r[0],0x12345678);assert.equal(cpu.r[13],r[13]);
 }
-console.log('PASS: '+count+' actual NRO shield-thrust cases and 28 quest-init cases; GU 0x258/0x259 or initial 4G 105, isolated request 0x55, red/blue start once, separate switches/failures, result/registers/stack preserved');
+assert.equal(questCases,196);
+console.log('PASS: '+count+' actual NRO shield-thrust cases and '+questCases+' quest-init cases; GU 0x258/0x259 or initial 4G 105, isolated request 0x55, red/blue start once, six visual preloads, separate switches/failures, result/registers/stack preserved');
 // GU 1.4.0原main的RVA 0x004F0668，SHA256 b3935415499549adaf4c0e89822831daa175cfd456a7990791c79be3997645ef。
 // 实际执行原生显式SRQR队列入口，核对第5参数、坐标复制及排队成功后的资源加引用。
 const nativeQueue=Buffer.from('30482de9000051e33088bd0810c09de5ece080e20000a0e30040dee5000054e30800000a2440dee5000054e30400000a020080e248e08ee2400050e3f5ffffba3088bde824e08ee20100a0e30040a0e30e50a0e30000cee50140cee50250cee510208ee514308ee50300cee51c408ee500009ce504008ee504009ce508008ee508009ce50c008ee520108ee50100a0e13048bde8d15b0eea','hex');
