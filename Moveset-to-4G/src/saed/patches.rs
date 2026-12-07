@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 /// (main 偏移，原版值，金手指值)。
 const WORD_PATCHES: &[WordPatch] = &[
     // 超解增加第三次命中（3 hit）。
-    // hitdata.rs 在内存中追加 0x50；原来的 0x4F 动作不再改用 0x1A。
+    // 0x50 是旧金手指签名；NRO 的第三段直接使用专用记录。
     (0x011DADD4, 0xE5940000, 0xE1A00004),
     (0x011DADD8, 0xE59011CC, 0xE3A01000),
     (0x011DADDC, 0xE1A00004, 0xE3A02050),

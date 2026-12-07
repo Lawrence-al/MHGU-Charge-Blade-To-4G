@@ -1,108 +1,95 @@
-# MHGU Charge Blade to 4G
+# MHGU 盾斧变 4G
 
-2026-11-10已按用户要求把原分析说明移入Obsidian统一归档。
+给 **MHGU 1.4.0** 的盾斧加入可选的 **4G 风格**，并把《崛起》的五个盾斧虫技做成 GU 狩技。4G 风格调整了黄盾派生、GP（动作自带的防御判定）和斧模式伤害。盾牌闪电、大解砸地、瓶爆和动作音效也可以单独调整。
 
-- [现行知识库总览](<D:/Work/obisidian-note/逆向/MHGU/docs/overview.md>)
-- [本专题](<D:/Work/obisidian-note/逆向/MHGU/docs/modules/methodology.md>)
-- [原文 S0352](<D:/Work/obisidian-note/逆向/MHGU/backup/2026-11-10/projects/MHGU-Charge-Blade-to-4G/README.md>)
+| 插件 | 提供的功能 | 游戏菜单 |
+| --- | --- | --- |
+| `cb_moveset_to_4g.nro` | 4G 风格、派生和防御调整、4G 超解、崛起狩技、反击特化斧变剑 | 盾斧派生变4G |
+| `cb_presentation_to_4g.nro` | 大解、超解、盾突、积蓄和瓶爆的音效与特效 | 盾斧表现力变4G |
 
-原文SHA256为 `6fd6653b7f916a24110a8546a8ad7254133e2dff2dec13def9a5b0f7251cc5d2`，版本和验证范围以归档原文及现行专题说明为准。
+两个插件可以分别安装，菜单入口随各自的 NRO 一起加载。
 
-## 工程使用段
+## 安装并开始玩
 
-以下保留当前工程原README的安装、配置和构建段，便于原有入口及打包使用。详细分析在上方统一归档中。
+1. 为 MHGU 1.4.0 装好与你的运行环境匹配的 Forge。在 Ryujinx 里，右键 MHGU 可以打开游戏的 Mod 目录。 [Forge 安装说明](https://github.com/Fexty12573/forge#installing-ryujinx)
+2. 把需要的 NRO 放到 Mod 目录下的 `romfs/nativeNX/plugins/`。新动画、音效和特效资源已随 NRO 打包。
+3. 启动游戏。如果安装了 Moveset，装备盾斧后可以在道具箱的「更改风格・狩技」里选择 **4G**。登记配装时会一起保存所选风格，应用配装时会恢复。
+4. 按 `+` 打开游戏菜单，翻到最后一页，进入「盾斧表现力变4G」或「盾斧派生变4G」。
 
-## 安装与使用
+更新时退出游戏，替换同名 NRO 再重新启动。旧版的 `cb_style_to_4g.nro`、`cb_saed_to_4g.nro`、`cb_hitdata_to_4g.nro` 和 `cb_overpowered.nro` 已并入 Moveset，升级时请停用这些旧插件。
 
-1. 安装配套 Forge 前置。
-2. 将盾斧 NRO 放入 MHGU Mod 的 `romfs/nativeNX/plugins/`。
-3. 完全退出并重启游戏。按 `+` 翻到最后一页，选择「盾斧表现力变4G」或「盾斧派生变4G」。首次运行时会在用户存档生成 INI。
+## 新增狩技
 
-```text
-romfs/nativeNX/plugins/cb_presentation_to_4g.nro
-romfs/nativeNX/plugins/cb_moveset_to_4g.nro
-```
+这五招的动作、音效和特效移植自 Akumi-xu 的「崛起风格盾斧」。 [原项目 GitHub · Akumi-xu/MHGU-Rise-Style-Charge-Blade](https://github.com/Akumi-xu/MHGU-Rise-Style-Charge-Blade)
 
-使用发布 NRO 时，无需额外复制项目里的参考资源。
+Moveset 的「追加崛起狩技」默认开启。装备盾斧后，可以在道具箱像装普通狩技一样装备下表的招式。五招的能量需求都和绝对回避一样，普通槽为 250。
 
-旧的 `cb_style_to_4g.nro`、`cb_saed_to_4g.nro`、`cb_hitdata_to_4g.nro`、`cb_overpowered.nro` 已整合进 Moveset，不要重复安装。部署脚本会备份并停用旧Style NRO。同一功能的旧插件或金手指也不要同时启用。
-
-覆盖同名 NRO 后重启即可更新，已有配置保留。移出对应 NRO 并重启即可停用该插件。
-
-## 崛起动作
-
-装备盾斧并启用「追加崛起狩技」后，可在道具箱装备变形前进、完全充能反击、击斧跳跃、空中冲刺和随机应变之架势。反击特化斧变剑默认关闭。启用时在 `main+0x011D7F70` 接管原版入口，执行反击特化动画、GP、攻击和派生。新增动画、狩技记录和名称都在 `cb_moveset_to_4g.nro` 内。
-
-新狩技名称和说明使用简体中文，五招所需能量均与绝对回避一致，普通计量为 250。剑、盾的独立动画及逐帧握持数据也内嵌在 NRO 中。
-
-击斧跳跃和空中冲刺在起手时锁定朝向，只有接招时可按摇杆选方向。`X` 接 GU 空中斧下劈 `0x17`，防御键接空中斧变剑 `0x31`（空战为 `0x5A`）。击斧跳跃 `A` 接空中大解 `0x51`，红盾 `X+A` 接空中超解 `0x52`。空中冲刺 `A` 接瓶爆。
-
-变形前进、完全充能反击、随机应变的七种新后继使用独立 ID `0xB5–0xBB`，复用 GU 原生一解、二解、变形与解放前置函数。[现行后继映射](<D:/Work/obisidian-note/逆向/MHGU/docs/modules/moveset.md>)
-
-人物、剑、盾的新增 LMT 在游戏加载盾斧动画库完成后一次注册到空槽；动作播放时只查槽号。`0xB5–0xBB` 使用新增 variant 读取独立动画记录，保留 GU 原记录的命中与派生数据。
-
-[完整 Moveset 审计](<D:/Work/obisidian-note/逆向/MHGU/docs/2026-12-05_审查-Moveset完整动作与Hook-report.md>)列出了全部 LMT、18个新动作号、69个可能 Hook 的条件与修改，以及现存实现缺口。
-
-## 修改配置
-
-从 `+` 菜单最后一页按 `A` 打开「盾斧表现力变4G」或「盾斧派生变4G」。表现力有四页，派生有三页。上下选择配置项，左右翻页。按 `A` 编辑当前项，左右选值，再按 `A` 保存，或按 `B` 取消。左下角显示当前配置项或候选值的中英说明。
-
-两套配置由各自的盾斧 NRO 提供。若同时安装 Native Mod Menu，其页面排在盾斧入口之前。
-
-- 派生、HDP、盾补正、收斧时长和反击特化按风格设置。追加崛起狩技、大姐瓶爆震屏、超解变 4G 及其资源档位由全风格共用。
-- 按风格设置的改动默认仅在 4G 启用。J 防加大解前置及反击特化斧变剑默认关闭。
-
-按 `A` 确认后写入当前用户存档，重启游戏后生效。使用现有的 `savedata:/cb_presentation_to_4g.ini` 和 `savedata:/cb_moveset_to_4g.ini`。旧的 `[plugin] enabled` 仍可在 INI 中手工设置。
-
-| 配置区域 | 可以调整的内容 |
+| 狩技 | 用法 |
 | --- | --- |
-| Presentation | 音效、盾牌特效及独立的 4G 大解命中／超解砸地特效。分别选择音效或特效任务，再调开关和帧数 |
-| Moveset | 用「编辑风格」选择要配置的风格，独立修改派生、命中数据、数值、动画和收斧时长 |
-| SAED | 超解改动总开关、瓶爆特效档位；时序与轨迹随总开关启停 |
+| 变形前进 | 向前冲并切到斧形态，可接二解、大解或斧变剑。 |
+| 完全充能反击 | 防御成功后装满瓶，可接上撩、剑变斧或大解。 |
+| 击斧跳跃 | 砸地后起跳，可接空中斧下劈、空中斧变剑或大解。红盾时可用 `X+A` 接空中超解。 |
+| 空中冲刺 | 挥斧腾空，可接空中斧下劈、空中斧变剑，也可在有瓶时按 `A` 喷瓶反冲。 |
+| 随机应变之架势 | 架盾接招，可按起手形态和输入衔接剑斩、变形或属性解放。 |
 
-默认配置模板放在 `conf/`。[Presentation](conf/cb_presentation_to_4g.ini) · [Moveset](conf/cb_moveset_to_4g.ini)
+## 在游戏里改设置
 
-装备箱选择 4G 后随原版存档保存。登记装备套装时会记录当前风格，应用套装会随装备恢复。旧 INI 中的 `[style] selected` 没有角色或套装对应关系，升级后在装备箱重新选一次 4G，再登记需要的套装。
+上下选择一项，左右翻页，按 `A` 进编辑，再用左右切换选值。按 `A` 确认，按 `B` 取消。左下角有当前项目和候选值的中英说明。**设置当场保存，完全退出并重新启动游戏后生效。** 只重新进任务或换装备仍会使用本次启动时读取的配置。
 
-## 编译
+### 盾斧派生变4G
 
-本仓库可以单独编译，不需要本机的 MHGU-forge 工作区。构建时从公开仓库获取固定提交的 Forge SDK 和对应打包工具；工具安装在项目的 `target/` 内。
+先用第一页的「选择要编辑的风格」选出要改的那一套设置。实战使用的风格在道具箱选择。菜单里的「大姐」指高出力属性解放斩，也就是大解。
 
-准备以下环境：
+| 页 | 可以调什么 |
+| --- | --- |
+| 1 · 派生与防御 | 盾突、防御小退或中退、J 防后按 `X+A` 接黄盾前置。可把黄盾动作改为接大解、超解或上红盾。也能设置 GP 成功后是否后退、4G 防御性能、反击特化斧变剑。 |
+| 2 · 斧伤害与大解收招 | 红蓝盾的斧伤害补正、斧模式动作值。可以给大解追加同风格斧竖劈的派生，或让大解后留在斧形态收招并设置收招帧数。 |
+| 3 · 全风格 | 超解变 4G、超解逐瓶爆炸的特效档位、追加崛起狩技、大解瓶爆震屏。 |
 
-- Git、Rust nightly 和 `rust-src`。
-- devkitPro / devkitARM。
-- Windows 使用 devkitPro 的 MSYS2 Bash；Rust MSVC 工具链需要本机 C++ Build Tools。默认 devkitPro 安装位置为 `C:/devkitPro`，其它位置通过 `DEVKITPRO` 指定。
+新配置下，4G 风格会开启黄盾动作改大解前置、GP 后退、4G 防性、红蓝盾补正和斧模式动作值。J 防派生、反击特化和大解追加派生等可按需开启。反击特化只用于**斧变剑**，成功 GP 后的派生伤害按正常规则计算。
 
-从本仓库根目录编译：
+全风格默认开启 4G 超解、崛起狩技和大解瓶爆震屏。**4G 超解**追加第三下斧砸，地面第三下的基础动作值为 100，并采用 4G 式瓶伤与逐瓶爆炸。榴弹向前排开，属性瓶呈扇形。逐瓶爆炸可选 1 至 4 档特效，默认第 2 档。
+
+例如，要让武士道的 J 防接黄盾前置，在第一页选「武士道」，开启「J 防派生黄盾动作」，确认后重启游戏。
+
+### 盾斧表现力变4G
+
+| 页 | 可以调什么 |
+| --- | --- |
+| 1 · 瓶爆和砸地 | 分别开关大解命中和砸地的 4G 特效、超解砸地的 4G 特效。怪物身上的瓶附加特效、一解二解瓶爆、大解瓶爆和超解瓶爆都可以分别选 GU 或 4G。 |
+| 2 · 盾突和盾牌闪电 | 本页有追加特效总开关。可开关红蓝盾盾突的额外音效和特效，选择 GU 或 4G 盾突特效并调整持续帧。剑形态大解前置、斧形态大解前置、大解和超解的盾牌闪电可分别设置开关、触发帧和持续帧。 |
+| 3 · 音效 | 开关盾斧音效改动、公共声音参数、特效伴生音，选择是否屏蔽瓶爆飙血声、启用黄红瓶积蓄提示音，也能单独调整 `0x4A` 音量。 |
+| 4 · 按动作帧播放的音效 | 选择要编辑的一条音效，例如起手、落地、砸地或停止声音，然后调开关和触发帧。 |
+
+默认开启大解命中和砸地追加、超解砸地追加，以及红蓝盾盾突的闪电和 4G 音效。瓶附加和各类瓶爆特效默认选 GU，盾突默认用 GU 闪电，时长为 30 帧。
+
+配置保存在当前用户的存档中，首次运行会生成 INI。 [表现力配置模板](conf/cb_presentation_to_4g.ini) · [派生配置模板](conf/cb_moveset_to_4g.ini)
+
+## 停用和共存
+
+停用 Moveset 前，可以在道具箱切回原版风格、换回原版狩技，把仍要用的装备套装重新登记并存档。然后退出游戏，从 Mod 目录移走对应的 NRO。
+
+其他盾斧招式 Mod 或金手指如果也改了同一动作，可能互相覆盖。「崛起风格盾斧」与本项目共用风格入口和部分动作，使用其中一套招式插件。
+
+## 从源码构建
+
+需要 Git、Rust nightly（含 `rust-src`）和 devkitPro 的 devkitARM。Windows 通过 devkitPro 的 MSYS2 Bash 构建，使用 Rust MSVC 工具链时还需要 C++ Build Tools。在仓库根目录运行以下命令。
 
 ```bash
 rustup toolchain install nightly --component rust-src
 bash "build.sh"
 ```
 
-Windows 也可以在仓库根目录使用 PowerShell；以下选项只影响当前进程的脚本执行：
+Windows 也可以运行 PowerShell 入口。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-首次构建需要联网下载依赖。依赖已缓存后可执行 `bash "build.sh" --offline`，PowerShell 在同一命令末尾加 `-Offline`。
+首次构建会下载固定版本的 Forge SDK 与打包工具。依赖缓存后，可用 `bash "build.sh" --offline` 或给 PowerShell 命令加 `-Offline`。脚本默认从 Windows 的 `C:/devkitPro` 或其他平台的 `/opt/devkitpro` 查找 devkitPro，也可通过 `DEVKITPRO` 指定路径。
 
-最终文件统一放在：
+成品统一输出到 `dist/`。可手动复制 NRO，或运行 `bash "deploy.sh" "/path/to/mod/romfs/nativeNX/plugins"`。
 
-```text
-dist/
-  cb_presentation_to_4g.nro
-  cb_moveset_to_4g.nro
-```
+## 致谢
 
-构建输出统一在 `dist/`；编译缓存与工具在 `target/` 中，`dist/` 和 `target/` 都不提交到 Git。构建不需要游戏本体文件。
-
-可手动安装 `dist/` 中的文件，也可指定插件目录：
-
-```bash
-bash "deploy.sh" "/path/to/mod/romfs/nativeNX/plugins"
-```
-
-脚本复制两个 NRO。默认 INI 由插件在用户存档生成。
+感谢 Forge 维护者和 Akumi-xu。

@@ -213,11 +213,6 @@ impl Config {
         Ok(config)
     }
 
-    /// HDP是所有盾斧共用的资源；始终注册0x50，战斗功能可以独立关闭。
-    pub const fn needs_hitdata(&self) -> bool {
-        true
-    }
-
     pub fn needs_phial(&self) -> bool {
         self.enabled && self.saed.enabled
     }

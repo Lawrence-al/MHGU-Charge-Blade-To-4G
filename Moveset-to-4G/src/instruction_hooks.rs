@@ -81,9 +81,8 @@ style_bridge!(aed_shake_bridge, SHAKE_RETURN, "add r12, r12, #168", ["mov r1, #1
 
 // 原六条指令整组替换为 HDP 调用；跳过旧虚函数查询及条件分支，共推进 24 字节。
 bridge!(ground_hit_bridge, GROUND_HIT_RETURN, "add r12, r12, #16\nsub lr, r12, #4", [
-    "push {{r4, lr}}", "mov r0, r4", "mov r1, #0", "mov r2, #0x50", "mov r3, #6",
-    "ldr r12, 80f", "81:", "add r12, pc, r12", "ldr r12, [r12]", "blx r12", "pop {{r4, lr}}",
-], ["80:", ".word {hdp} - (81b + 8)"], hdp = sym HDP_ENTRY);
+    "push {{r4, lr}}", "mov r0, r4", "bl {start}", "pop {{r4, lr}}",
+], [], start = sym crate::saed::ground_hit::start);
 bridge!(air_hit_bridge, AIR_HIT_RETURN, "add r12, r12, #16\nsub lr, r12, #4", [
     "push {{r4, lr}}", "mov r0, r4", "mov r1, #1", "mov r2, #0x23", "mov r3, #6",
     "ldr r12, 80f", "81:", "add r12, pc, r12", "ldr r12, [r12]", "blx r12", "pop {{r4, lr}}",

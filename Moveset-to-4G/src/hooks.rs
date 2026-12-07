@@ -1,16 +1,6 @@
-// 唯一入口钩子安装点：公共动作/HDP常驻；战斗功能按开关安装。
-use crate::{config::Config, config_file, hitdata, overpowered, saed::phial};
+// 函数钩子安装点：风格常驻，战斗功能按开关安装。
+use crate::{config::Config, hitdata, overpowered, saed::phial};
 use cb_game::{Game, player::ChargeBladePlayer, shell::SaedShell};
-
-crate::cb_hook! { 0x00270C18,
-fn hook_hitdata_load(resource: u32, stream: u32) -> u32, |original| {
-    let result = unsafe { original(resource, stream) };
-    if result != 0 {
-        unsafe { hitdata::after_load(resource, config_file::get()) };
-    }
-    result
-}
-}
 
 // 002B7300 以 R0=玩家、R1=记录号查武器 HDP。原始表的索引与空指针验证先执行。
 crate::cb_hook! { 0x002A8A88,
@@ -84,9 +74,6 @@ pub fn enable(game_base: u32, config: &Config) {
     {
         overpowered::init();
         forge::install_hook!(game_base, hook_move_chain_init);
-    }
-    if config.needs_hitdata() {
-        forge::install_hook!(game_base, hook_hitdata_load);
     }
     if config.enabled && !config.styles.hitdata.is_empty() {
         forge::install_hook!(game_base, hook_weapon_hitdata);

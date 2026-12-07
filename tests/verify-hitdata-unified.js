@@ -1,128 +1,124 @@
-// 执行实际统一加载函数／入口回调，主机仅适配指针宽度及原游戏分配器。
-const {fs, path, root, dir, rustPath, modulePath, run} = require('./host');
+// 对照 GU 1.4.0 的原生命中初始化与实际 NRO 的地面超解第三段。
 const assert = require('assert/strict');
-const {loadPlugin} = require('./arm');
+const fs = require('fs');
+const path = require('path');
+const { Arm, floatBits, loadPlugin } = require('./arm');
+const { nsoHeader, decompressSegment } = require('./nso');
+
 const dump = process.argv[2];
 if (!dump) throw Error('用法：node tests/verify-hitdata.js "MHGU dump 目录"');
-const originalFile = path.join(dump, 'romfs/nativeNX/arc/player/quest/w14-arc/player/hit/pl_we14_hitdata.4E2EF008');
-const original = fs.readFileSync(originalFile);
-const embeddedFile = path.join(root, 'assets/romfs/nativeNX/arc/player/quest/w14.arc/hit/pl_we14_hitdata.4E2EF008');
+const nso = fs.readFileSync(path.join(dump, 'exefs/main'));
+const header = nsoHeader(nso);
+const text = decompressSegment(nso, header.textFileOff, header.textFileSize, header.textSize);
+const ro = decompressSegment(nso, header.roFileOff, header.roFileSize, header.roSize);
+const mode6 = ro.readUInt32LE(0x01628934 - header.roMemOff);
+assert.equal(mode6, 0x87);
+const gameRange = (base, start, end) => ({
+  base: base + start,
+  data: text.subarray(start - header.textMemOff, end - header.textMemOff),
+});
 
-const source = fs.readFileSync(path.join(root, 'Moveset-to-4G/src/hitdata/mod.rs'), 'utf8');
-const split = source.indexOf('#[cfg(target_arch = "arm")]');
-let adapter = source.slice(0, split)
-  .replace('pub mod records;', modulePath('Moveset-to-4G/src/hitdata/records.rs', 'records'))
-  .replace('"../../../shared/hitdata_path.rs"', rustPath(path.join(root, 'shared/hitdata_path.rs')));
-adapter += source.slice(split).replace('#[cfg(target_arch = "arm")]', '')
-  .replace(/\bu32\b/g, 'usize').replace('accepts(path, count, config)', 'accepts(path, count as u32, config)');
-const resourceFile = path.join(dir, 'resource-host.rs');
-fs.writeFileSync(resourceFile, fs.readFileSync(path.join(root,'game-api/src/resource.rs'),'utf8')
-  .replace(/\bu32\b/g,'usize').replace(/\b(\d+)u32\b/g,'$1usize'));
-const adaptedFile = path.join(dir, 'hitdata-host.rs');
-fs.writeFileSync(adaptedFile, adapter);
-const hooks = fs.readFileSync(path.join(root, 'Moveset-to-4G/src/hooks.rs'), 'utf8');
-const callback = hooks.match(/crate::cb_hook!\s*\{\s*0x00270C18,\s*(fn hook_hitdata_load[\s\S]*?\n})\n}/)[1]
-  .replace('resource: u32, stream: u32', 'resource: usize, stream: usize')
-  .replace('-> u32, |original| {', '-> u32 {').replace('original(resource, stream)', 'original!(resource, stream)');
-run('verify-unified-hitdata', `
-#![allow(dead_code, unused_unsafe)]
-extern crate self as forge;
-extern crate self as cb_game;
-#[derive(Clone,Copy)] pub struct Game(usize);
-impl Game {
-    pub const fn new(base:usize)->Self {Self(base)}
-    pub const fn address(self,offset:usize)->usize {self.0+offset}
-    pub(crate) unsafe fn function<T:Copy>(self,offset:usize)->T {unsafe{native::function(self.address(offset))}}
+const root = path.resolve(__dirname, '../Moveset-to-4G');
+const plugin = loadPlugin(root, 'moveset_to_4g');
+const third = plugin.symbol('GROUND_SAED_THIRD').value;
+const bridge = plugin.symbol('ground_hit_bridge').value;
+const gate = plugin.symbol('GROUND_HIT_RETURN').value;
+const gameBase = plugin.symbol('GAME_BASE').value;
+const elf = fs.readFileSync(path.join(root, 'target/armv7a-none-eabi/release/libmoveset_to_4g.so'));
+assert.doesNotMatch(elf.toString('latin1'), /hook_hitdata_load/);
+const captured = fs.readFileSync(path.join(__dirname, 'data/saed-hdp50.bin'));
+assert.equal(third % 8, 0);
+assert.deepEqual(plugin.nro.subarray(third, third + 0x38), captured);
+
+const actor = 0x21000000;
+const hit = actor + 0x3020;
+const gear = 0x21100000;
+const fixture = 0x24000000;
+const shared = 0x24100000;
+const stack = 0x22001000;
+const stop = 0x23100000;
+const shape = 0x25000000;
+const motion = 0x1405;
+const sites = { ground: 0x011DADD4, resume: 0x011DADEC, native: 0x002B72D4 };
+
+function traceNativeCalls(cpu, game, recordPointer, geometry, flags) {
+  const trace = [];
+  const watch = (rva, label, regs, stackArgs = [], result = 0) => {
+    cpu.externalCalls.set(game + rva, state => {
+      assert.equal(state.r[13] % 8, 0);
+      assert.deepEqual([...state.r.slice(0, regs.length)], regs, label);
+      assert.deepEqual(stackArgs.map((_, i) => state.read(state.r[13] + 4 * i)), stackArgs, label);
+      trace.push(label);
+      state.r[0] = result;
+    });
+  };
+  watch(0x0053A058, 'current motion', [actor], [], motion);
+  watch(0x001696C4, 'bind motion', [hit, motion, 0, 0], [0]);
+  watch(0x002B76CC, 'native hit corrections', [actor, hit, recordPointer, flags]);
+  cpu.externalCalls.set(game + 0x00168960, state => {
+    assert.equal(state.r[13] % 8, 0);
+    assert.deepEqual([...state.r.slice(0, 4)], [hit, 0, actor, recordPointer]);
+    assert.deepEqual([0, 4, 8, 12].map(i => state.read(state.r[13] + i)), [geometry, 2, 15, 1]);
+    const record = Buffer.from(Array.from({length: 0x38}, (_, i) => state.read(recordPointer + i, true)));
+    assert.deepEqual(record, captured);
+    // Read_HDPfile 常规字段写入；这里只隔离需要引擎资源的原生函数。
+    state.words.set(hit + 0x38, record.readUInt16LE(4));
+    state.words.set(hit + 0x5C, floatBits(record.readInt16LE(0)));
+    state.words.set(hit + 0x60, floatBits(record.readInt16LE(2)));
+    state.bytes.set(hit + 0x6E, 0);
+    state.words.set(hit + 0x70, actor);
+    trace.push('read HDP record');
+  });
+  return trace;
 }
-pub mod mem {pub fn text_addr()->usize {0}}
-mod memory {
-    pub use super::native::read_u32;
-    pub use read_u32 as load_u32;
-    pub use super::native::write_u32;
-    pub(crate) unsafe fn method<T:Copy>(object:usize,offset:usize)->T {unsafe{super::native::method(object,offset)}}
+
+let cases = 0;
+for (const [game, base] of [[0x60000000, 0x70000000], [0x00200000, 0x03200000]]) {
+  for (const count of [80, 81, 86]) for (const attackFlag of [0, 8]) for (const geometry of [0, shape]) {
+    const table = Buffer.alloc(0x10 + count * 0x38, 0x5A);
+    table.writeUInt32LE(count, 8);
+    const bytes = [[actor + 0x2749, attackFlag], [gear + 0x4D4, 14], [actor + 0x10F8, 0]];
+    const words = [
+      [actor + 0x13C4, gear], [actor + 0x3198, shared], [actor + 0x319C, geometry],
+      [actor + 0x31B4, 0xFADECAFE], [actor + 0x4F4, floatBits(0)],
+      [hit + 0x30, 0], [hit + 0x38, 0], [hit + 0x5C, 0], [hit + 0x60, 0], [hit + 0x70, 0],
+    ];
+    const suppliedFlags = mode6 | (attackFlag ? 0x10 : 0);
+    const regs = Array(16).fill(0);
+    regs[4] = actor;
+    regs[13] = stack;
+    const oldRegs = [...regs];
+    oldRegs[0] = oldRegs[1] = oldRegs[2] = actor;
+    oldRegs[14] = stop;
+    const common = [{base: shared, data: table}, gameRange(game, 0x002A8A7C, 0x002A8A88)];
+    const native = new Arm(oldRegs, [...common, {base: fixture, data: captured},
+      gameRange(game, sites.native, 0x002B751C)], [...words,
+      [stack, hit], [stack + 4, 1], [stack + 8, 0x50], [stack + 12, suppliedFlags]], bytes);
+    native.externalCalls.set(game + 0x002A8A88, state => {
+      assert.deepEqual([...state.r.slice(0, 2)], [actor, 0x50]);
+      state.r[0] = fixture;
+    });
+
+    const actual = new Arm(regs, [...common, {base, data: plugin.nro}], [...words,
+      [base + gameBase, game], [base + gate, game + sites.ground + 8],
+      [game + sites.ground, 0xE51FF004], [game + sites.ground + 4, base + bridge]], bytes);
+    const nativeTrace = traceNativeCalls(native, game, fixture, geometry, suppliedFlags);
+    const actualTrace = traceNativeCalls(actual, game, base + third, geometry, suppliedFlags);
+    native.run(game + sites.native, stop, 150);
+    actual.run(game + sites.ground, game + sites.resume, 150);
+    assert.deepEqual(actualTrace, nativeTrace);
+    assert.deepEqual(actualTrace, geometry
+      ? ['read HDP record', 'current motion', 'bind motion', 'native hit corrections'] : []);
+    for (const address of [hit + 0x30, hit + 0x38, hit + 0x5C, hit + 0x60, hit + 0x70, actor + 0x31B4]) {
+      assert.equal(actual.read(address), native.read(address), 'hit field 0x' + (address - actor).toString(16));
+    }
+    assert.equal(actual.read(hit + 0x38), geometry ? 100 : 0);
+    assert.equal(actual.r[4], actor);
+    assert.equal(actual.r[13], stack);
+    assert.equal(actual.r[14], game + sites.resume - 4);
+    assert.ok(![...actual.words.keys(), ...actual.bytes.keys()]
+      .some(address => address >= shared && address < shared + table.length), 'shared HDP received a write');
+    cases++;
+  }
 }
-#[path=${rustPath(resourceFile)}] pub mod resource;
-use std::{cell::RefCell, collections::BTreeMap, ptr, sync::atomic::{AtomicPtr, Ordering}};
-#[macro_export] macro_rules! error { ($($arg:tt)*) => { let _=format!($($arg)*); }; }
-pub mod log { pub mod prelude { pub use crate::error; } }
-${modulePath('Moveset-to-4G/src/config.rs', 'config')}
-#[path=${rustPath(adaptedFile)}] mod hitdata;
-mod config_file {
-    use super::*;
-    static CONFIG:AtomicPtr<config::Config>=AtomicPtr::new(ptr::null_mut());
-    pub fn set(c:config::Config) { CONFIG.store(Box::into_raw(Box::new(c)),Ordering::Release); }
-    pub fn get()->&'static config::Config { unsafe{&*CONFIG.load(Ordering::Acquire)} }
-}
-mod native {
-    use super::*;
-    pub struct State { pub fields:BTreeMap<usize,usize>, pub buffers:Vec<Box<[u8]>>, pub original:usize, pub loads:usize, pub allocations:usize, pub frees:usize }
-    thread_local! { pub static STATE:RefCell<State>=RefCell::new(State{fields:BTreeMap::new(),buffers:Vec::new(),original:0,loads:0,allocations:0,frees:0}); }
-    pub fn address(offset:usize)->usize { offset }
-    pub unsafe fn read_u32(address:usize)->usize {
-        STATE.with(|s| if let Some(value)=s.borrow().fields.get(&address) { *value } else { (unsafe{ptr::read_unaligned(address as *const u32)}) as usize })
-    }
-    pub unsafe fn write_u32(address:usize,value:usize) { STATE.with(|s|{s.borrow_mut().fields.insert(address,value);}); }
-    unsafe extern "C" fn get_allocator(_:usize)->usize { 0x101 }
-    unsafe extern "C" fn allocate(allocator:usize,size:usize,align:usize)->usize {
-        assert_eq!((allocator,size,align),(0x101,4552,16));
-        let data=vec![0xCD;size].into_boxed_slice(); let pointer=data.as_ptr() as usize;
-        STATE.with(|s| { let mut s=s.borrow_mut(); s.allocations+=1; s.buffers.push(data); }); pointer
-    }
-    unsafe extern "C" fn free(allocator:usize,data:usize) {
-        assert_eq!(allocator,0x101);
-        STATE.with(|s|{let mut s=s.borrow_mut();let index=s.buffers.iter().position(|b|b.as_ptr() as usize==data).unwrap();s.buffers.remove(index);s.frees+=1;});
-    }
-    pub unsafe fn function<T:Copy>(offset:usize)->T { assert_eq!(offset,0x007AA47C); let pointer=get_allocator as *const (); unsafe{std::mem::transmute_copy(&pointer)} }
-    pub unsafe fn method<T:Copy>(allocator:usize,offset:usize)->T {
-        assert_eq!(allocator,0x101);let pointer=match offset {0x1C=>allocate as *const (),0x34=>free as *const (),_=>panic!("unknown method")};unsafe{std::mem::transmute_copy(&pointer)}
-    }
-    pub unsafe fn load_original(resource:usize,result:usize)->u32 {
-        STATE.with(|s|{let mut s=s.borrow_mut();s.loads+=1;if result!=0 {let data=s.original;s.fields.insert(resource+0x64,data);s.fields.insert(resource+0x68,data+16);}});result as u32
-    }
-}
-macro_rules! original { ($resource:expr,$stream:expr)=>{native::load_original($resource,$stream)}; }
-${callback}
-fn main() {
-    let original=std::fs::read(std::env::args().nth(1).unwrap()).unwrap();
-    let embedded=include_bytes!(${rustPath(embeddedFile)});
-    let original_4f=&original[16+79*56..];
-    for row in 0..0x4F {
-        let offset=16+row as usize*56;
-        assert_eq!(hitdata::records::record(row).unwrap(),&embedded[offset..offset+56]);
-    }
-    assert_eq!(hitdata::records::record(0x4F).unwrap(),original_4f);
-    assert!(hitdata::records::record(0x50).is_none());
-    let mut cases=0;
-    for input in [original.as_slice(),embedded.as_slice()] {
-    for path in ["player\\\\hit\\\\pl_we14_hitdata","HIT/PL_WE14_HITDATA.hdp","player/hit/pl_we13_hitdata"] {
-    for count in [79u32,80,81] { for asset in [false,true] { for third in [false,true] { for enabled in [false,true] {
-    for result in [0,1,7] { for _reload in 0..2 {
-        let mut c=config::Config::DEFAULT; c.styles.hitdata=if asset{config::StyleSet::FOUR_G}else{config::StyleSet::NONE};c.saed.enabled=third;c.enabled=enabled;config_file::set(c);
-        // 已有 81 条时故意污染 0x50，确认公共加载会恢复新记录而不再次分配。
-        let mut loaded=input.to_vec();if count==81 { loaded.extend_from_slice(&[0xA5;56]); } loaded[8..12].copy_from_slice(&count.to_le_bytes());
-        let data=loaded.clone().into_boxed_slice();let old=data.as_ptr() as usize;
-        native::STATE.with(|s| *s.borrow_mut()=native::State{fields:BTreeMap::new(),buffers:vec![data],original:old,loads:0,allocations:0,frees:0});
-        let mut resource=[0u8;128];resource[8..8+path.len()].copy_from_slice(path.as_bytes());let address=resource.as_mut_ptr() as usize;
-        assert_eq!(unsafe{hook_hitdata_load(address,result)},result as u32);
-        let accepted=!path.contains("we13")&&count>=80&&result!=0;
-        let extended=accepted&&count==80;
-        let mut expected=loaded;
-        if extended {expected.extend_from_slice(include_bytes!(${rustPath(path.join(root, 'tests/data/saed-hdp50.bin'))}));expected[8..12].copy_from_slice(&81u32.to_le_bytes());}
-        if accepted {let offset=4496;expected[offset..4552].copy_from_slice(include_bytes!(${rustPath(path.join(root, 'tests/data/saed-hdp50.bin'))}));}
-        native::STATE.with(|s|{let s=s.borrow();assert_eq!(s.loads,1);assert_eq!(s.allocations,usize::from(extended));assert_eq!(s.frees,usize::from(extended));assert_eq!(s.buffers.len(),1);assert_eq!(s.buffers[0].as_ref(),expected,"path={path} count={count} asset={asset} third={third} enabled={enabled} result={result}");if result!=0 {let current=s.fields[&(address+0x64)];assert_eq!(current,s.buffers[0].as_ptr() as usize);assert_eq!(s.fields[&(address+0x68)],current+16);}});
-        // 同一资源再次进入补充逻辑时，已有的 81 条不得再分配／释放一次。
-        if accepted {
-            unsafe { hitdata::after_load(address,config_file::get()); }
-            native::STATE.with(|s|{let s=s.borrow();assert_eq!(s.loads,1);assert_eq!(s.allocations,usize::from(extended));assert_eq!(s.frees,usize::from(extended));assert_eq!(s.buffers.len(),1);assert_eq!(s.buffers[0].as_ref(),expected,"重复后处理改变了已扩容资源");});
-        }
-        cases+=1;
-    } } } } } }
-    } }
-    println!("PASS: {cases} HDP loads preserve the original 80 rows across styles, repair row 0x50 and keep allocator ownership; alternate rows are read-only");
-}
-`, [originalFile]);
-const plugin = loadPlugin(path.join(root, 'Moveset-to-4G'), 'moveset_to_4g');
-const embedded = fs.readFileSync(embeddedFile);
-assert.ok(plugin.nro.includes(embedded.subarray(16, 16 + 79 * 56)), 'NRO 未包含完整 asset 0x00..0x4E');
-assert.ok(plugin.nro.includes(original.subarray(16 + 79 * 56)), 'NRO 未包含完整原版 0x4F');
-console.log('PASS: merged ARM NRO contains full asset records 0x00..0x4E and original 0x4F snapshot');
+console.log('PASS: ' + cases + ' private third-hit comparisons against GU ARM, including native flags and calls, no geometry, two load bases and unchanged shared HDP with 80/81/86 rows');

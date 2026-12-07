@@ -1,4 +1,4 @@
-// 用原版 4G ELF 执行表初始化，再验证 NRO 的时序／HDP 扩容纯逻辑。
+// 用原版 4G ELF 执行表初始化，再验证 NRO 的时序与内嵌 HDP 记录。
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');

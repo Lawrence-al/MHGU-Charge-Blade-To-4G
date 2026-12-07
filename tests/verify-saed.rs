@@ -3,7 +3,6 @@
 mod hitdata;
 #[path = "../Moveset-to-4G/src/saed/schedule.rs"]
 mod schedule;
-#[path = "../shared/hitdata_path.rs"] mod cb_path;
 
 use schedule::{PhialKind, Step};
 
@@ -143,35 +142,16 @@ fn position() {
 }
 
 fn hdp(original: &[u8], asset: &[u8], new_hit: &[u8]) {
-    assert_eq!(original.len(), 4496);
-    for input in [original, asset] {
-        let mut extended = vec![0xCD; hitdata::EXTENDED_SIZE];
-        hitdata::extend(input, &mut extended);
-        assert_eq!(extended.len(), 4552);
-        assert_eq!(u32::from_le_bytes(extended[8..12].try_into().unwrap()), 81);
-        assert_eq!(&extended[..8], &input[..8]);
-        assert_eq!(&extended[12..16], &input[12..16]);
-        assert_eq!(&extended[16..4496], &input[16..4496], "原有 HDP 条目遭修改");
-        assert_eq!(&extended[4496..], new_hit, "0x50 与第三下基准快照不同");
-        assert_eq!(
-            u16::from_le_bytes(extended[4500..4502].try_into().unwrap()),
-            100
-        );
+    assert_eq!((original.len(), asset.len()), (4496, 4496));
+    for row in 0..0x50 {
+        let index = hitdata::HEADER_SIZE + row as usize * hitdata::RECORD_SIZE;
+        let table = if row == 0x4F { original } else { asset };
+        assert_eq!(hitdata::record(row).unwrap(), &table[index..index + hitdata::RECORD_SIZE]);
     }
-    for path in [
-        b"player\\hit\\pl_we14_hitdata".as_slice(),
-        b"HIT/PL_WE14_HITDATA.hdp",
-        b"player/hit/pl_we14_hitdata\0ignored",
-    ] {
-        assert!(cb_path::is_cb_path(path));
-    }
-    for path in [
-        b"player\\hit\\pl_we13_hitdata".as_slice(),
-        b"player\\hit\\pl_we14_hitdata_other",
-        b"pl_we14_hitdata",
-    ] {
-        assert!(!cb_path::is_cb_path(path));
-    }
+    assert!(hitdata::record(0x50).is_none());
+    let third = hitdata::ground_saed_third();
+    assert_eq!(third, new_hit);
+    assert_eq!(&third[..6], &[0, 0, 8, 0, 100, 0]);
 }
 
 fn native_fan_positions(bytes: &[u8]) {
@@ -211,6 +191,6 @@ fn main() {
         &std::fs::read(&arguments[3]).unwrap(),
     );
     println!(
-        "PASS: 100 sequences (1-10 phials, both types, five tick sizes), pause/isolation, 720 rotations, partial fan rows; original/asset HDP expanded to 81 records, original records preserved and 50 matches the captured third-hit fixture"
+        "PASS: 100 sequences (1-10 phials, both types, five tick sizes), pause/isolation, 720 rotations, partial fan rows; style records and private SAED third-hit fixture"
     );
 }

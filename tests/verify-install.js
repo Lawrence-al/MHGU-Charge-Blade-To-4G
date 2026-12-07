@@ -123,10 +123,10 @@ fn all_feature_combinations() {
         assert_eq!(p.words.iter().map(|&(o,_,v)| (o,v)).collect::<Vec<_>>(),expected,"mask={mask}");
         let branches:Vec<_>=[(true,0x011D5C64),(true,0x0054924C),(true,0x00549784),(on(11),0x011D6914),(on(11),0x011DAD48),(on(3),0x011DDE74),(on(4)||on(8)||on(10),0x002EA87C),(on(9),0x011DFB0C),(on(9),0x002F0800),(on(1),0x011DF8B0),(on(1),0x011DF8D0),(on(2),0x0048859C),(on(5),0x011DADD4),(on(5),0x011DBDA0),(on(5),0x011DADA0),(on(5),0x011DBD50),(on(5),0x0048906C),(on(5),0x011DE838)].into_iter().filter(|&(enabled,_)| enabled).map(|(_,o)|o).collect();
         assert_eq!(p.branches.iter().map(|b|b.offset).collect::<Vec<_>>(),branches);
-        assert!(c.needs_hitdata()); assert_eq!(c.needs_phial(),on(5));
+        assert_eq!(c.needs_phial(),on(5));
         c.enabled=false;
         let disabled=unsafe { patches::selected(BASE,&c) };
-        assert!(disabled.words.is_empty()); assert_eq!(disabled.branches.len(),3); assert!(c.needs_hitdata()&&!c.needs_phial());
+        assert!(disabled.words.is_empty()); assert_eq!(disabled.branches.len(),3); assert!(!c.needs_phial());
     }
 }
 #[test]
@@ -176,9 +176,11 @@ fn configured_values_and_unified_saed_switch() {
         assert_eq!(value(0x0048859C),0xE3A01014); assert_eq!(value(0x00489078),0x3FACCCCC); assert_eq!(value(0x011DE830),0xE3A09000|gear);
         c.saed.enabled=false;
         let p=unsafe { patches::selected(BASE,&c) };
-        assert_eq!(p.words.len(),3); assert!(!c.needs_phial()); assert!(c.needs_hitdata());
+        assert_eq!(p.words.len(),3); assert!(!c.needs_phial());
         assert!(p.words.iter().all(|w|!(${JSON.stringify(fixtures.saed.map(w => w[0]))}).contains(&w.0)));
-        c.styles.hitdata=config::StyleSet::NONE; assert!(c.needs_hitdata());
+        c.styles.hitdata=config::StyleSet::NONE;
+        let no_hitdata=unsafe{patches::selected(BASE,&c)};
+        assert_eq!(no_hitdata.words,p.words);
     }
 }
 #[test]
@@ -254,4 +256,4 @@ fn every_preflight_field_and_hook_failure_rolls_back() {
 }
 `;
 run('verify-config-install', source, ['--test-threads=1'], true);
-console.log('PASS: INI/defaults/errors, 4096 feature combinations, untouched main literals/instructions outside hooks and rollback; public actions/HDP stay registered');
+console.log('PASS: INI/defaults/errors, 4096 feature combinations, untouched main literals/instructions outside hooks and rollback; public actions stay registered');

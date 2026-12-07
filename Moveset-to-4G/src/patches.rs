@@ -32,7 +32,7 @@ pub unsafe fn selected(game_base: u32, config: &Config) -> Plan {
     plan
 }
 
-/// 返回 false 时停止后续入口钩子安装，第三 hit 不会缺少配套 HDP 加载器。
+/// 返回 false 时停止后续入口钩子安装，避免只启用部分战斗逻辑。
 pub unsafe fn install(game_base: u32, config: &Config) -> bool {
     let plan = unsafe { selected(game_base, config) };
     unsafe { patch::install("moveset-to-4g", game_base, &plan.words, &plan.branches) }
